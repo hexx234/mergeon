@@ -14,7 +14,8 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::{ActiveTheme, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, MouseButton, ScrollHandle, SharedString, Subscription, Window, div, px,
+    Context, Entity, FontWeight, MouseButton, ScrollHandle, SharedString, Subscription, Window,
+    div, px,
 };
 use mergeon_app::shell::WindowRequest;
 use mergeon_app::{AppEvent, AppModel, RepositoryTabLabel};
@@ -197,7 +198,8 @@ fn repository_tab_menu(
     let reveal = {
         let path = tab.path.clone();
         action(Rc::new(move |model, cx| {
-            model.show_item_in_folder(&path, cx).detach();
+            // "Show in Folder" del menú: entra en el directorio del repositorio.
+            model.open_folder(&path, cx).detach();
         }))
     };
     let open_in_editor = {
@@ -1365,13 +1367,15 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            AppEvent::ThemeChanged { dark } => {
-                let preference = if *dark {
-                    ThemePreference::Dark
-                } else {
-                    ThemePreference::Light
+            AppEvent::ThemeChanged { .. } => {
+                let (preference, accent) = {
+                    let model = self.model.read(cx);
+                    (
+                        ThemePreference::from_store(model.theme_preference()),
+                        model.accent_theme(),
+                    )
                 };
-                mergeon_ui::theme::apply(preference, cx);
+                mergeon_ui::theme::apply_theme(preference, accent, cx);
             }
             AppEvent::ShortcutsChanged => {
                 let overrides = self.model.read(cx).keyboard_shortcuts().clone();
@@ -1597,7 +1601,6 @@ impl AppShell {
         let palette = *cx.palette();
         let foreground = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
         let on_close: TabCloseHandler = Rc::new(on_close);
         let group = SharedString::from(format!("{id}-group"));
         let title = match (title, mark.describe()) {
@@ -1611,25 +1614,35 @@ impl AppShell {
             (false, _) => IconTone::Default,
         };
 
+        // La activa se funde con el contenido: mismo fondo que la ventana, sin
+        // filete abajo y esquinas solo arriba. Las demás van un punto más
+        // oscuras para que se vea de un vistazo cuál está elegida.
         let tab = div()
             .id(SharedString::from(format!("{id}-select")))
+            .test_support()
             .flex()
             .items_center()
             .gap_2()
             .min_w_0()
             .max_w(px(TAB_MAX_WIDTH))
-            .h(px(26.))
-            .pl(px(10.))
-            .pr(px(8.))
-            .rounded(Radius::Md.px(cx))
+            .h(px(TAB_BAR_HEIGHT))
+            .px(px(10.))
+            .rounded_t(Radius::Md.px(cx))
             .text_size(text::BODY)
             .cursor_pointer()
             .text_color(if active { foreground } else { muted })
-            .when(!active && !closable, |tab| {
-                tab.hover(move |tab| tab.bg(palette.accent).text_color(foreground))
-            })
-            .when(!active && closable, |tab| {
-                tab.hover(move |tab| tab.text_color(foreground))
+            .map(move |tab| {
+                if active {
+                    // Mismo fondo que el contenido: la pestaña se funde con la
+                    // ventana por abajo (y el filete de la barra queda tapado).
+                    tab.bg(palette.background).font_weight(FontWeight::MEDIUM)
+                } else {
+                    // Un escalón del tema hacia el chrome: en claro queda más
+                    // apagada que la barra y en oscuro un punto más clara, que
+                    // es lo que se lee como "no elegida" en cada tema.
+                    tab.bg(palette.bg_pressed)
+                        .hover(move |tab| tab.bg(palette.bg_hover).text_color(foreground))
+                }
             })
             .when_some(title, |tab, title| tab.tooltip(mergeon_ui::tooltip(title)))
             .child(if busy {
@@ -1685,6 +1698,44 @@ impl AppShell {
             })
             .on_click(cx.listener(move |this, _, _, cx| on_select(this, cx)));
 
+        // La X es parte de la misma tarjeta que el texto: comparte su fondo
+        // (activo o apagado) y solo cambia el color al pasar por encima.
+        let tab = if closable {
+            tab.child(
+                div()
+                    .id(SharedString::from(format!("{id}-close")))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .ml(px(2.))
+                    .size(px(18.))
+                    .cursor_pointer()
+                    .text_color(muted)
+                    .when(!active, |button| {
+                        button
+                            .opacity(0.)
+                            .group_hover(group.clone(), |style| style.opacity(1.))
+                    })
+                    .hover(move |button| button.text_color(foreground))
+                    .child(
+                        mergeon_ui::icon(Lucide::X)
+                            .size(px(12.))
+                            .tone(IconTone::Muted),
+                    )
+                    .on_click({
+                        let on_close = on_close.clone();
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            on_close(this, cx)
+                        })
+                    })
+                    .test_support(),
+            )
+        } else {
+            tab
+        };
+
         // La pestaña tapa la zona de arrastre de la barra de título. Sin esto
         // el clic arrancaba "mover ventana" al menor movimiento del ratón, y
         // en Windows el sistema se quedaba con él (HTCAPTION). Deja pasar la
@@ -1696,61 +1747,17 @@ impl AppShell {
             .flex()
             .flex_none()
             .items_center()
-            .rounded(Radius::Md.px(cx))
-            .border_1()
-            .border_color(gpui_kit::transparent_black())
-            .when(active, |tab| {
-                tab.bg(palette.card)
-                    .border_color(border)
-                    .shadow(vec![gpui_kit::BoxShadow {
-                        color: palette.shadow_raised.into(),
-                        offset: gpui_kit::point(px(0.), px(1.)),
-                        blur_radius: px(2.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-            })
-            .when(!active && closable, |tab| {
-                tab.hover(move |tab| tab.bg(palette.accent))
-            })
             .child(tab);
 
         if !closable {
             return container.test_support().into_any_element();
         }
         let container = container
-            .pr(px(4.))
             // Clic central: cerrar, como en navegadores y editores.
             .on_mouse_up(MouseButton::Middle, {
                 let on_close = on_close.clone();
                 cx.listener(move |this, _, _, cx| on_close(this, cx))
-            })
-            .child(
-                div()
-                    .id(SharedString::from(format!("{id}-close")))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(18.))
-                    .rounded(Radius::Md.px(cx))
-                    .cursor_pointer()
-                    .text_color(muted)
-                    // × solo en la activa y al pasar por encima.
-                    .when(!active, |button| {
-                        button
-                            .opacity(0.)
-                            .group_hover(group.clone(), |style| style.opacity(1.))
-                    })
-                    .hover(move |button| button.bg(palette.bg_pressed))
-                    .child(
-                        mergeon_ui::icon(Lucide::X)
-                            .size(px(12.))
-                            .tone(IconTone::Muted),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| on_close(this, cx)))
-                    .test_support(),
-            );
+            });
 
         let Some(repository) = repository else {
             return container.test_support().into_any_element();
@@ -2145,29 +2152,50 @@ impl AppShell {
             cx,
         );
 
+        let palette = *cx.palette();
         TitleBar::new()
             .h(px(TAB_BAR_HEIGHT))
             // En macOS se queda el margen de `TitleBar` para los semáforos.
             .when(!cfg!(target_os = "macos"), |bar| bar.pl_2())
-            .bg(cx.theme().background)
-            .border_color(cx.theme().border)
+            // La banda de pestañas: el escalón "elevado" del tema. La pestaña
+            // activa usa el fondo del contenido, así que se ve como un hueco
+            // continuo con la ventana.
+            .bg(palette.bg_base)
+            // Sin filete propio: la línea de abajo se pinta como hijo para que
+            // la pestaña activa la tape y quede unida al contenido.
+            .border_b(px(0.))
             .child(
                 div()
-                    .flex()
+                    .relative()
                     .flex_1()
-                    .w_0()
                     .min_w_0()
                     .h_full()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(home_tab)
-                    .children(workspace_switcher)
-                    .when(repository_count > 0 || settings_open, |bar| bar.child(tabs))
-                    .child(open_repository)
-                    // Hueco libre: arrastra la ventana.
-                    .child(div().flex_1().min_w(px(24.)).h_full())
-                    .children(tab_list)
-                    .child(self.render_title_bar_actions(cx)),
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(px(1.))
+                            .bg(palette.border),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .min_w_0()
+                            .h_full()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(home_tab)
+                            .children(workspace_switcher)
+                            .when(repository_count > 0 || settings_open, |bar| bar.child(tabs))
+                            .child(open_repository)
+                            // Hueco libre: arrastra la ventana.
+                            .child(div().flex_1().min_w(px(24.)).h_full())
+                            .children(tab_list)
+                            .child(self.render_title_bar_actions(cx)),
+                    ),
             )
     }
 
@@ -2273,6 +2301,26 @@ impl Render for AppShell {
             .overflow_hidden()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            // Botones laterales del ratón (4 y 5), como en el navegador: se
+            // vuelve a la vista anterior y se avanza a la que se dejó atrás.
+            // Con Settings abierto, el propio Settings los atiende (y corta la
+            // propagación) para cerrarse y dejar la vista que había.
+            .on_mouse_down(
+                gpui_kit::MouseButton::Navigate(gpui_kit::NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| {
+                    this.model.update(cx, |model, cx| {
+                        model.go_back(cx);
+                    });
+                }),
+            )
+            .on_mouse_down(
+                gpui_kit::MouseButton::Navigate(gpui_kit::NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| {
+                    this.model.update(cx, |model, cx| {
+                        model.go_forward(cx);
+                    });
+                }),
+            )
             .child(self.render_tab_bar(window, cx))
             .child(
                 div()
@@ -2338,6 +2386,32 @@ mod tests {
     // y la consulta miraba todos los hitboxes bajo el ratón, así que encima de
     // una pestaña contestaba `Drag`. En Windows eso es HTCAPTION: el sistema se
     // quedaba con el clic y ni la pestaña Settings ni su × respondían.
+    /// El texto y la X comparten la misma tarjeta: la X cae dentro de los límites
+    /// de la pestaña, no en un contenedor hermano con otro fondo.
+    #[gpui_kit::test]
+    async fn the_close_button_is_part_of_the_tab(cx: &mut TestAppContext) {
+        let window = shell_with_settings_tab(cx);
+        let (tab, close) = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                (
+                    window.find("tab-settings-select").bounds(),
+                    window.find("tab-settings-close").bounds(),
+                )
+            })
+            .expect("ventana");
+
+        assert!(
+            f32::from(close.origin.x) >= f32::from(tab.origin.x),
+            "la X sale por la izquierda de la pestaña"
+        );
+        assert!(
+            f32::from(close.origin.x + close.size.width)
+                <= f32::from(tab.origin.x + tab.size.width),
+            "la X sale por la derecha de la pestaña"
+        );
+    }
+
     #[gpui_kit::test]
     async fn title_bar_tabs_and_their_close_buttons_are_not_drag_areas(cx: &mut TestAppContext) {
         let window = shell_with_settings_tab(cx);

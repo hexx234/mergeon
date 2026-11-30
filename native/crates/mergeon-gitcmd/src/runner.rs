@@ -228,6 +228,29 @@ impl std::error::Error for GitError {}
 
 pub type GitResult<T> = Result<T, GitError>;
 
+/// El binario de git que se ejecuta (`Settings → General → Git`).
+///
+/// Sin ajuste es `git` del `PATH`; el usuario puede fijar otro ejecutable. Se
+/// guarda en un global porque lo consultan todos los `Git` (incluidos los que
+/// crea `mergeon-git-query` en hilos de fondo).
+static GIT_PROGRAM: std::sync::RwLock<Option<std::ffi::OsString>> = std::sync::RwLock::new(None);
+
+/// Fija el ejecutable de git de toda la app (`None` = `git` del `PATH`).
+pub fn set_git_program(program: Option<std::path::PathBuf>) {
+    if let Ok(mut current) = GIT_PROGRAM.write() {
+        *current = program.map(|path| path.into_os_string());
+    }
+}
+
+/// El ejecutable de git que hay que lanzar.
+fn git_program() -> std::ffi::OsString {
+    GIT_PROGRAM
+        .read()
+        .ok()
+        .and_then(|current| current.clone())
+        .unwrap_or_else(|| std::ffi::OsString::from("git"))
+}
+
 /// Un `git` configurado para un directorio. Barato de crear: hay que crear uno
 /// por operación, en el hilo que la ejecuta, para que herede su contexto.
 #[derive(Clone)]
@@ -479,7 +502,7 @@ impl Git {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut command = Command::new("git");
+        let mut command = Command::new(git_program());
         let args: Vec<OsString> = args
             .into_iter()
             .map(|arg| arg.as_ref().to_os_string())

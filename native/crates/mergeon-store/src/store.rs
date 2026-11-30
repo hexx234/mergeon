@@ -485,13 +485,13 @@ impl Store {
     }
 
     /// Abre el store de la app en su ubicación por defecto:
-    /// `<userData>/settings.json` (ver [`default_user_data_dir`]).
+    /// `./settings.json` (ver [`default_user_data_dir`]).
     pub fn open_default(options: StoreOptions) -> Result<Self, StoreError> {
         let user_data_dir = default_user_data_dir().ok_or(StoreError::NoUserDataDir)?;
         Self::open_in(&user_data_dir, default_app_data_dir().as_deref(), options)
     }
 
-    /// Abre `<user_data_dir>/settings.json`.
+    /// Abre `<user_data_dir>/settings.json` (por defecto, `./settings.json`).
     ///
     /// La primera vez recupera antes la configuración de la app anterior al
     /// renombre ([`migrate_legacy_config`], que la busca en `app_data_dir`),

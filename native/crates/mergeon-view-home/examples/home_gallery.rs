@@ -975,13 +975,9 @@ fn main() {
                             None => eprintln!("MERGEON_HOME_SELECT: no hay repositorio `{select}`"),
                         }
                     }
-                    let tab = env("MERGEON_HOME_TAB");
-                    if !tab.is_empty() {
-                        home.set_summary_tab(tab, cx);
-                    }
-                    let collapse = env("MERGEON_HOME_COLLAPSE");
-                    if !collapse.is_empty() {
-                        home.toggle_repository_group(&collapse, cx);
+                    let search = env("MERGEON_HOME_SEARCH");
+                    if !search.is_empty() {
+                        home.set_search_query(search, cx);
                     }
                 });
 
@@ -1004,7 +1000,7 @@ fn main() {
                                 mergeon_view_home::open_preferences_dialog(window, cx);
                             }
                             "shortcuts" => {
-                                mergeon_view_home::open_shortcuts_dialog(window, cx);
+                                mergeon_view_home::open_about_dialog(window, cx);
                             }
                             "about" => {
                                 mergeon_view_home::open_about_dialog(window, cx);

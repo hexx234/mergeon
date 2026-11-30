@@ -5,6 +5,12 @@ Mergeon se está reescribiendo de Electron + Vue a Rust + GPUI. La app Electron
 no se modifica, se porta. Este documento fija las convenciones de los crates de
 backend (todo lo que hoy vive en `electron/`).
 
+`mergeon-store::default_user_data_dir()` apunta al **directorio de trabajo del
+proceso** (`std::env::current_dir()`), no al directorio de configuración del
+usuario: `settings.json`, `logs/` y el resto del estado se crean junto a donde
+se lanza el ejecutable. `MERGEON_USER_DATA_DIR` sigue permitiendo un perfil
+alternativo.
+
 ## Crates
 
 | Crate | Origen | Contenido |

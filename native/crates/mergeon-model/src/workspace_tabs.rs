@@ -18,9 +18,11 @@ use crate::repositories::distinguishing_parent_suffixes;
 
 pub const HOME_TAB: &str = "commits";
 pub const CHANGES_TAB: &str = "changes";
+/// Terminal del repositorio (vista fija, no es un documento).
+pub const TERMINAL_TAB: &str = "terminal";
 
 pub fn is_fixed_tab(id: &str) -> bool {
-    id == HOME_TAB || id == CHANGES_TAB
+    id == HOME_TAB || id == CHANGES_TAB || id == TERMINAL_TAB
 }
 
 /// De dónde sale el contenido de una pestaña de archivo.

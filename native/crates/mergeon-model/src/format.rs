@@ -283,6 +283,31 @@ pub fn format_short_date_in<'a, Tz: TimeZone>(date: impl Into<DateInput<'a>>, zo
     }
 }
 
+/// Fecha y hora con el formato fijo `YYYY-MM-DD HH:MM` (zona local):
+/// «2026-11-29 15:42». Lo usa la columna DATE del historial cuando se elige
+/// ese formato en su menú.
+pub fn format_iso_date<'a>(date: impl Into<DateInput<'a>>) -> String {
+    format_iso_date_in(date, &Local)
+}
+
+/// [`format_iso_date`] en una zona horaria explícita.
+pub fn format_iso_date_in<'a, Tz: TimeZone>(date: impl Into<DateInput<'a>>, zone: &Tz) -> String {
+    let date = date.into();
+    if date.is_falsy() {
+        return String::new();
+    }
+    match date
+        .epoch_ms(zone)
+        .and_then(|epoch_ms| Fields::at(epoch_ms, zone))
+    {
+        Some(fields) => format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            fields.year, fields.month, fields.day, fields.hour, fields.minute
+        ),
+        None => INVALID_DATE.to_string(),
+    }
+}
+
 /// Full date + time, "—" when missing.
 pub fn format_date_time<'a>(date: impl Into<DateInput<'a>>) -> String {
     format_date_time_in(date, &Local)
@@ -552,6 +577,19 @@ mod tests {
             format_short_date_in("2026-03-09T00:05:00.000Z", &santiago_winter()),
             "Mar 8, 26"
         );
+    }
+
+    #[test]
+    fn formats_an_iso_date() {
+        assert_eq!(
+            format_iso_date_in("2026-03-09T00:05:07.000Z", &santiago_winter()),
+            "2026-03-08 20:05"
+        );
+        assert_eq!(
+            format_iso_date_in("garbage", &santiago_winter()),
+            "Invalid Date"
+        );
+        assert_eq!(format_iso_date_in("", &santiago_winter()), "");
     }
 
     // Lo que hace el original con entradas raras, tal cual.

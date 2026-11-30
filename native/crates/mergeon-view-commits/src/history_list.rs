@@ -17,9 +17,10 @@ use gpui_kit::component::{ActiveTheme as _, VirtualListScrollHandle, v_virtual_l
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, ClickEvent, Context, Div, EventEmitter, FontWeight, Hsla,
-    Pixels, Role, ScrollStrategy, SharedString, Size, Stateful, TextRun, WeakEntity, Window,
-    canvas, div, font, point, px, relative, rems, size,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollStrategy, SharedString, Size, Stateful,
+    TextRun, WeakEntity, Window, canvas, div, font, point, px, relative, rems, size,
 };
+use mergeon_app::CommitDateFormat;
 use mergeon_model::commit_view_utils::{
     CommitRef, CommitRow, FitRefBadgesOptions, FittedBadges, HistoryCommit as _, RefBadge, RefType,
     badge_title, fit_ref_badges, group_ref_badges, is_head_commit, membership_title,
@@ -34,6 +35,7 @@ use crate::graph::{
     GRAPH_HEIGHT, GraphPaint, WorkingLink, fitted_graph_width, paint_working_changes,
 };
 use crate::monogram::monogram;
+use crate::resizer::drag_tracker;
 
 /// Alto fijo de una fila: el grafo se dibuja a escala 1:1 contra este alto,
 /// así que la fila no puede crecer con su contenido.
@@ -51,6 +53,22 @@ const FOLLOW_TIP_SCROLL_THRESHOLD: f32 = 4.;
 // fecha solo aparecen cuando la lista es lo bastante ancha; el hash, siempre.
 const HASH_COLUMN: f32 = 66.;
 const DATE_COLUMN: f32 = 86.;
+/// Con `YYYY-MM-DD HH:MM` (16 caracteres) la columna necesita más sitio: el
+/// texto entra completo y queda holgura para el arrastre.
+const ISO_DATE_COLUMN: f32 = 124.;
+/// Ancho del asa de arrastre de una columna (a cada lado del borde).
+const RESIZE_HANDLE: f32 = 9.;
+/// Mínimos al arrastrar: por debajo, el texto de la cabecera no cabe.
+const MIN_AUTHOR_COLUMN: f32 = 80.;
+const MIN_DATE_COLUMN: f32 = 80.;
+/// Con el formato ISO la columna no baja de lo que mide su texto.
+const MIN_ISO_DATE_COLUMN: f32 = ISO_DATE_COLUMN;
+/// El hash corto (`8f3a1c9`) más el hueco de la columna.
+const MIN_HASH_COLUMN: f32 = 56.;
+/// El mensaje no baja de aquí: por debajo no se lee nada.
+const MIN_MESSAGE_COLUMN: f32 = 120.;
+/// Tope al arrastrar: más ancho deja el mensaje sin sitio.
+const MAX_COLUMN: f32 = 320.;
 const AUTHOR_COLUMN: f32 = 112.;
 const SHOW_DATE_FROM: f32 = 380.;
 const SHOW_AUTHOR_FROM: f32 = 520.;
@@ -66,6 +84,10 @@ pub const GRAPH_LABEL_INSET: f32 = 10.;
 const MONOGRAM_SIZE: f32 = 16.;
 /// Separación a la derecha de cada columna.
 const COLUMN_GAP: f32 = 10.;
+/// Hueco a la izquierda de AUTHOR, DATE y HASH: el texto empieza después de su
+/// línea divisoria. Sin él, el filete del asa (y el divisor) caían sobre la
+/// primera letra de la cabecera y se comían su trazo (`HASH` → `ASH`).
+pub const DIVIDER_ROOM: f32 = 6.;
 /// Caracteres del hash que van en tinta (`c4e1`a07).
 const HASH_LEAD: usize = 4;
 
@@ -108,6 +130,80 @@ pub enum CommitHistoryListEvent {
         name: String,
         kind: RefType,
     },
+    /// El usuario eligió otro formato para la columna DATE (clic derecho en la
+    /// cabecera): la vista lo guarda.
+    DateFormat(CommitDateFormat),
+    /// Se soltó el arrastre de una columna: la vista guarda el ancho.
+    ColumnWidth { column: CommitColumn, width: f64 },
+}
+
+/// Las columnas del historial que se pueden ensanchar arrastrando su borde.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitColumn {
+    Message,
+    Author,
+    Date,
+    Hash,
+}
+
+impl CommitColumn {
+    /// La clave que se guarda en `settings.commitView` (`dateColumnWidth`…).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Message => "messageColumnWidth",
+            Self::Author => "authorColumnWidth",
+            Self::Date => "dateColumnWidth",
+            Self::Hash => "hashColumnWidth",
+        }
+    }
+
+    /// Mínimo al arrastrar (el texto de la columna tiene que caber).
+    fn min_width(self) -> f32 {
+        match self {
+            Self::Message => MIN_MESSAGE_COLUMN,
+            Self::Author => MIN_AUTHOR_COLUMN,
+            Self::Date => MIN_DATE_COLUMN,
+            Self::Hash => MIN_HASH_COLUMN,
+        }
+    }
+}
+
+/// La línea divisoria que se arrastra: controla exclusivamente la columna que
+/// tiene a su izquierda. Las columnas a la derecha conservan sus anchos y se
+/// desplazan con la línea.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnDivider {
+    /// Entre MESSAGE y AUTHOR: el mensaje es el hueco que queda, así que solo
+    /// se guarda el ancho de AUTHOR.
+    MessageAuthor,
+    /// Entre AUTHOR y DATE.
+    AuthorDate,
+    /// Entre DATE y HASH.
+    DateHash,
+    /// A la derecha de HASH: modifica solo HASH.
+    HashEnd,
+}
+
+impl ColumnDivider {
+    /// Columna cuyo ancho cambia; las siguientes conservan el suyo y se
+    /// desplazan junto con su borde izquierdo.
+    fn left_column(self) -> CommitColumn {
+        match self {
+            Self::MessageAuthor => CommitColumn::Message,
+            Self::AuthorDate => CommitColumn::Author,
+            Self::DateHash => CommitColumn::Date,
+            Self::HashEnd => CommitColumn::Hash,
+        }
+    }
+
+    fn handle_id(self) -> &'static str {
+        match self {
+            Self::MessageAuthor => "column-handle-message",
+            Self::AuthorDate => "column-handle-author",
+            Self::DateHash => "column-handle-date",
+            Self::HashEnd => "column-handle-hash",
+        }
+    }
 }
 
 /// Cambios sin commitear del working tree, para la fila que va encima del
@@ -234,6 +330,17 @@ pub struct CommitHistoryList {
     head_commit_hash: Option<String>,
     load_more_requested: bool,
     painted_rows: Range<usize>,
+    /// Formato de la columna DATE (`commitView.dateFormat`).
+    date_format: CommitDateFormat,
+    /// Anchos elegidos a mano (`None` = los de diseño, o los del formato ISO).
+    date_width: Option<f32>,
+    message_width: Option<f32>,
+    author_width: Option<f32>,
+    hash_width: Option<f32>,
+    /// Columna que se está arrastrando y (x del cursor, ancho al empezar).
+    resizing_divider: Option<ColumnDivider>,
+    /// Al empezar: la x del ratón y el ancho de la columna a la izquierda.
+    resize_origin: Option<(f32, f32)>,
 }
 
 impl EventEmitter<CommitHistoryListEvent> for CommitHistoryList {}
@@ -272,6 +379,13 @@ impl CommitHistoryList {
             head_commit_hash: None,
             load_more_requested: false,
             painted_rows: 0..0,
+            date_format: CommitDateFormat::default(),
+            date_width: None,
+            message_width: None,
+            author_width: None,
+            hash_width: None,
+            resizing_divider: None,
+            resize_origin: None,
         }
     }
 
@@ -625,10 +739,186 @@ impl CommitHistoryList {
         visible_columns_for(self.list_width)
     }
 
+    /// Lo que mide la columna DATE: el ancho elegido a mano o el del formato.
+    fn date_column_width(&self) -> f32 {
+        self.date_width.unwrap_or(match self.date_format {
+            CommitDateFormat::Default => DATE_COLUMN,
+            CommitDateFormat::Iso => ISO_DATE_COLUMN,
+        })
+    }
+
+    /// Lo que mide la columna AUTHOR.
+    fn author_column_width(&self) -> f32 {
+        self.author_width.unwrap_or(AUTHOR_COLUMN)
+    }
+
+    /// Lo que mide la columna HASH.
+    fn hash_column_width(&self) -> f32 {
+        self.hash_width.unwrap_or(HASH_COLUMN)
+    }
+
+    /// Lo que mide la columna MESSAGE: lo que queda hasta el ancho de la lista
+    /// después del grafo y del bloque de la derecha.
+    fn message_column_width(&self) -> f32 {
+        self.message_width.unwrap_or_else(|| {
+            (f32::from(self.list_width) - self.graph_column_width() - self.columns_width()).max(0.)
+        })
+    }
+
+    /// Mínimo de la columna situada a la izquierda del divisor.
+    fn divider_min(&self, divider: ColumnDivider) -> f32 {
+        self.min_column_width(divider.left_column())
+    }
+
+    fn set_column_width(&mut self, column: CommitColumn, width: f32) {
+        match column {
+            CommitColumn::Message => self.message_width = Some(width),
+            CommitColumn::Author => self.author_width = Some(width),
+            CommitColumn::Date => self.date_width = Some(width),
+            CommitColumn::Hash => self.hash_width = Some(width),
+        }
+    }
+
+    /// Ancho actual de una columna (el que se pinta y el que mueve el arrastre).
+    pub fn column_width(&self, column: CommitColumn) -> f32 {
+        match column {
+            CommitColumn::Message => self.message_column_width(),
+            CommitColumn::Author => self.author_column_width(),
+            CommitColumn::Date => self.date_column_width(),
+            CommitColumn::Hash => self.hash_column_width(),
+        }
+    }
+
+    /// Lo que mide la columna `column` mientras se arrastra: los mínimos
+    /// dependen del formato de la fecha (el ISO ocupa más).
+    fn min_column_width(&self, column: CommitColumn) -> f32 {
+        match column {
+            CommitColumn::Message => MIN_MESSAGE_COLUMN,
+            CommitColumn::Date if self.date_format == CommitDateFormat::Iso => MIN_ISO_DATE_COLUMN,
+            other => other.min_width(),
+        }
+    }
+
+    /// Adopta los anchos guardados (`commitView.dateColumnWidth` y
+    /// `authorColumnWidth`).
+    pub fn set_column_widths(
+        &mut self,
+        date: Option<f32>,
+        author: Option<f32>,
+        hash: Option<f32>,
+        message: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.date_width == date
+            && self.author_width == author
+            && self.hash_width == hash
+            && self.message_width == message
+        {
+            return;
+        }
+        self.date_width = date;
+        self.author_width = author;
+        self.hash_width = hash;
+        self.message_width = message;
+        cx.notify();
+    }
+
+    /// Empieza el arrastre del borde derecho de una columna.
+    fn begin_column_resize(&mut self, divider: ColumnDivider, x: f32, cx: &mut Context<Self>) {
+        let column = divider.left_column();
+        if self.message_width.is_none() && column != CommitColumn::Message {
+            // Fija el hueco actual: al mover un borde derecho, las columnas
+            // siguientes desplazan su posición en vez de intercambiar anchos.
+            self.message_width = Some(self.message_column_width());
+        }
+        let width = if column == CommitColumn::Message {
+            self.message_column_width()
+        } else {
+            self.column_width(column)
+        };
+        self.resizing_divider = Some(divider);
+        self.resize_origin = Some((x, width));
+        cx.notify();
+    }
+
+    /// Un movimiento del ratón cambia solo la columna de la izquierda. Las
+    /// columnas de la derecha conservan su ancho y se desplazan con el borde.
+    fn resize_column_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let (Some(divider), Some((origin_x, origin_width))) =
+            (self.resizing_divider, self.resize_origin)
+        else {
+            return;
+        };
+        let column = divider.left_column();
+        let maximum = if column == CommitColumn::Message {
+            f32::INFINITY
+        } else {
+            MAX_COLUMN
+        };
+        let width = (origin_width + f32::from(position.x) - origin_x)
+            .clamp(self.divider_min(divider), maximum);
+        self.set_column_width(column, width);
+        cx.notify();
+    }
+
+    /// Se soltó el ratón: guarda el ancho de la columna izquierda. Si el primer
+    /// arrastre fue en una columna derecha, guarda además el MESSAGE que quedó
+    /// fijado para permitir el desplazamiento del bloque.
+    fn finish_column_resize(&mut self, cx: &mut Context<Self>) {
+        let Some(divider) = self.resizing_divider.take() else {
+            return;
+        };
+        self.resize_origin = None;
+        let column = divider.left_column();
+        cx.emit(CommitHistoryListEvent::ColumnWidth {
+            column,
+            width: f64::from(self.column_width(column)),
+        });
+        if column != CommitColumn::Message && self.message_width.is_some() {
+            cx.emit(CommitHistoryListEvent::ColumnWidth {
+                column: CommitColumn::Message,
+                width: f64::from(self.message_column_width()),
+            });
+        }
+        cx.notify();
+    }
+
+    /// Formato de la columna DATE (`commitView.dateFormat`).
+    pub fn set_date_format(&mut self, format: CommitDateFormat, cx: &mut Context<Self>) {
+        if self.date_format == format {
+            return;
+        }
+        self.date_format = format;
+        // El ancho elegido a mano no puede dejar la fecha a medias: si el
+        // formato nuevo pide más sitio, la columna crece hasta lo que necesita.
+        let natural = match format {
+            CommitDateFormat::Default => DATE_COLUMN,
+            CommitDateFormat::Iso => ISO_DATE_COLUMN,
+        };
+        if let Some(width) = self.date_width
+            && width < natural
+        {
+            self.date_width = Some(natural);
+        }
+        cx.notify();
+    }
+
+    /// Lo eligió el usuario en el menú de la cabecera DATE.
+    fn pick_date_format(&mut self, format: CommitDateFormat, cx: &mut Context<Self>) {
+        self.set_date_format(format, cx);
+        cx.emit(CommitHistoryListEvent::DateFormat(format));
+    }
+
     /// Ancho de las columnas a la derecha del mensaje.
     fn columns_width(&self) -> f32 {
         let (author, date) = self.visible_columns();
-        HASH_COLUMN + if date { DATE_COLUMN } else { 0. } + if author { AUTHOR_COLUMN } else { 0. }
+        self.hash_column_width()
+            + if date { self.date_column_width() } else { 0. }
+            + if author {
+                self.author_column_width()
+            } else {
+                0.
+            }
     }
 
     // --- interno ------------------------------------------------------------
@@ -786,11 +1076,14 @@ impl CommitHistoryList {
         let list_bounds = self.scroll.bounds();
         let lane = link.map_or(0, |(_, lane, _)| lane);
         let link = link.map(|(_, lane, color)| WorkingLink::out_of_working_changes(lane, color));
+        // Igual que en la cabecera: aire a la izquierda para la línea
+        // divisoria y el mismo hueco total a la derecha.
         let column = |width: f32| {
             div()
                 .flex_shrink_0()
                 .w(px(width))
-                .pr(px(COLUMN_GAP))
+                .pl(px(DIVIDER_ROOM))
+                .pr(px(COLUMN_GAP - DIVIDER_ROOM))
                 .overflow_hidden()
                 .truncate()
         };
@@ -839,18 +1132,22 @@ impl CommitHistoryList {
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .map(|message| match self.message_width {
+                        Some(width) => message.flex_shrink_0().w(px(width)),
+                        None => message.flex_1().min_w_0(),
+                    })
                     .pr(px(COLUMN_GAP))
                     .truncate()
                     .italic()
                     .text_color(palette.text_2)
                     .child(label),
             )
-            .when(show_author, |row| row.child(column(AUTHOR_COLUMN)))
+            .when(show_author, |row| {
+                row.child(column(self.author_column_width()))
+            })
             .when(show_date, |row| {
                 row.child(
-                    column(DATE_COLUMN)
+                    column(self.date_column_width())
                         .font_family(mono.clone())
                         .text_size(px(11.5))
                         .text_color(palette.text_3)
@@ -858,7 +1155,7 @@ impl CommitHistoryList {
                 )
             })
             .child(
-                column(HASH_COLUMN)
+                column(self.hash_column_width())
                     .font_family(mono)
                     .text_size(px(11.5))
                     .text_color(palette.text_3)
@@ -1000,6 +1297,7 @@ impl CommitHistoryList {
                 flags,
                 lane_color,
                 layout.as_deref(),
+                self.message_width,
                 cx.entity().downgrade(),
                 cx,
             ))
@@ -1033,6 +1331,7 @@ impl CommitHistoryList {
         flags: RowFlags,
         lane_color: Hsla,
         layout: Option<&FittedBadges<RefBadge>>,
+        message_width: Option<f32>,
         this: WeakEntity<Self>,
         cx: &App,
     ) -> impl IntoElement {
@@ -1108,8 +1407,10 @@ impl CommitHistoryList {
 
         div()
             .flex()
-            .flex_1()
-            .min_w_0()
+            .map(|info| match message_width {
+                Some(width) => info.flex_shrink_0().w(px(width)),
+                None => info.flex_1().min_w_0(),
+            })
             .items_center()
             .gap(px(6.))
             .pr(px(COLUMN_GAP))
@@ -1152,11 +1453,26 @@ impl CommitHistoryList {
     /// frame, con el ancho que tiene ahora. Armada en `render` usaba el ancho
     /// medido en el frame anterior y se quedaba desfasada de las filas (que sí
     /// se arman después de medirlo) hasta el siguiente repintado.
-    fn render_column_header(&self) -> impl IntoElement {
+    fn render_column_header(&self, weak: WeakEntity<CommitHistoryList>) -> impl IntoElement {
         let graph_width = self.graph_column_width();
+        let date_width = self.date_column_width();
+        let author_width = self.author_column_width();
+        let hash_width = self.hash_column_width();
+        let message_width = self.message_width;
+        let resizing = self.resizing_divider;
         canvas(
             move |bounds, window, cx| {
-                let mut header = column_header(bounds.size.width, graph_width, cx);
+                let mut header = column_header(
+                    bounds.size.width,
+                    graph_width,
+                    date_width,
+                    author_width,
+                    hash_width,
+                    message_width,
+                    resizing,
+                    weak.clone(),
+                    cx,
+                );
                 header.layout_as_root(
                     size(
                         AvailableSpace::Definite(bounds.size.width),
@@ -1185,11 +1501,14 @@ impl CommitHistoryList {
         } else {
             palette.text_3
         };
+        // Igual que en la cabecera: aire a la izquierda para la línea
+        // divisoria y el mismo hueco total a la derecha.
         let column = |width: f32| {
             div()
                 .flex_shrink_0()
                 .w(px(width))
-                .pr(px(COLUMN_GAP))
+                .pl(px(DIVIDER_ROOM))
+                .pr(px(COLUMN_GAP - DIVIDER_ROOM))
                 .overflow_hidden()
                 .truncate()
         };
@@ -1198,7 +1517,7 @@ impl CommitHistoryList {
         if show_author {
             // Señal `.who`: monograma de iniciales y el nombre.
             columns.push(
-                column(AUTHOR_COLUMN)
+                column(self.author_column_width())
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -1220,11 +1539,11 @@ impl CommitHistoryList {
         }
         if show_date {
             columns.push(
-                column(DATE_COLUMN)
+                column(self.date_column_width())
                     .font_family(mono.clone())
                     .text_size(px(11.5))
                     .text_color(quiet)
-                    .child(compact_date(commit))
+                    .child(compact_date(commit, self.date_format))
                     .into_any_element(),
             );
         }
@@ -1235,7 +1554,7 @@ impl CommitHistoryList {
             .nth(HASH_LEAD)
             .map_or(commit.hash.len(), |(index, _)| index);
         columns.push(
-            column(HASH_COLUMN)
+            column(self.hash_column_width())
                 .flex()
                 .font_family(mono)
                 .text_size(px(11.5))
@@ -1273,7 +1592,73 @@ fn visible_columns_for(width: Pixels) -> (bool, bool) {
 
 /// La cabecera de columnas para una lista de `width` (ver
 /// [`CommitHistoryList::render_column_header`]).
-fn column_header(width: Pixels, graph_width: f32, cx: &App) -> AnyElement {
+/// El asa de la línea que separa la columna `column` (a su izquierda) de la
+/// siguiente.
+///
+/// Va absoluta sobre la cabecera y se pinta **después** de las columnas para
+/// quedar siempre por encima: en la línea exacta gana el asa, no el contenedor
+/// de la columna de la derecha. Arrastrarla mueve la línea: la columna de su
+/// izquierda se ensancha o se encoge y todo lo que hay a la derecha (incluida
+/// la columna siguiente) se desplaza con ella.
+fn boundary_handle(
+    weak: WeakEntity<CommitHistoryList>,
+    divider: ColumnDivider,
+    x: f32,
+    dragging: bool,
+    cx: &App,
+) -> AnyElement {
+    let palette = *cx.palette();
+    let id = divider.handle_id();
+    let line = if dragging {
+        palette.primary
+    } else {
+        palette.border
+    };
+    // El asa es solo una línea: el fondo del asa (que se pintaba al pasar el
+    // ratón) tapaba la primera letra de DATE/HASH, que empiezan justo en la
+    // línea divisoria.
+    let line_width = if dragging { 2. } else { 1. };
+    let weak_for_click = weak.clone();
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(SharedString::from("Resize column"))
+        .absolute()
+        .top(px(0.))
+        .bottom(px(0.))
+        .left(px(x - RESIZE_HANDLE / 2.))
+        .w(px(RESIZE_HANDLE))
+        .cursor_col_resize()
+        .tooltip(mergeon_ui::tooltip("Drag to resize"))
+        .child(
+            // El filete: fino en reposo, más grueso y en `primary` al arrastrar.
+            div()
+                .absolute()
+                .top(px(0.))
+                .bottom(px(0.))
+                .left(px(RESIZE_HANDLE / 2. - line_width / 2.))
+                .w(px(line_width))
+                .bg(line),
+        )
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+            let x = f32::from(event.position.x);
+            let _ = weak_for_click.update(cx, |list, cx| list.begin_column_resize(divider, x, cx));
+        })
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn column_header(
+    width: Pixels,
+    graph_width: f32,
+    date_width: f32,
+    author_width: f32,
+    hash_width: f32,
+    pinned_message_width: Option<f32>,
+    resizing: Option<ColumnDivider>,
+    weak: WeakEntity<CommitHistoryList>,
+    cx: &App,
+) -> AnyElement {
     let palette = *cx.palette();
     let (show_author, show_date) = visible_columns_for(width);
     let label = |width: Option<f32>, text: &'static str| {
@@ -1292,8 +1677,25 @@ fn column_header(width: Pixels, graph_width: f32, cx: &App) -> AnyElement {
             })
             .child(text)
     };
+
+    // Dónde cae cada línea divisoria: la cabecera reparte el ancho igual que
+    // las filas (mensaje flexible), así que se puede calcular.
+    let total = f32::from(width);
+    let fixed = graph_width
+        + hash_width
+        + if show_author { author_width } else { 0. }
+        + if show_date { date_width } else { 0. };
+    let message_width = pinned_message_width.unwrap_or_else(|| (total - fixed).max(0.));
+    let author_left = graph_width + message_width;
+    let author_edge = author_left + author_width;
+    let date_edge = author_edge + date_width;
+    let hash_edge = date_edge + hash_width;
+    // Sin medir todavía (ancho 0) no hay asas: no se sabría dónde ponerlas.
+    let measured = total > 0. && message_width > 0.;
+
     div()
         .id("commit-columns")
+        .relative()
         .flex()
         .flex_shrink_0()
         .w(width)
@@ -1309,20 +1711,106 @@ fn column_header(width: Pixels, graph_width: f32, cx: &App) -> AnyElement {
         .text_color(palette.text_3)
         .whitespace_nowrap()
         .child(label(Some(graph_width), "GRAPH").pl(px(GRAPH_LABEL_INSET)))
-        .child(label(None, "MESSAGE"))
+        .child(label(pinned_message_width, "MESSAGE"))
         .when(show_author, |this| {
-            this.child(label(Some(AUTHOR_COLUMN), "AUTHOR"))
+            // AUTHOR, DATE y HASH dejan `DIVIDER_ROOM` a su izquierda (lo
+            // mismo que se quita del hueco de la derecha): el texto empieza
+            // después de la línea divisoria y esta no le come el primer trazo.
+            this.child(
+                label(Some(author_width), "AUTHOR")
+                    .pl(px(DIVIDER_ROOM))
+                    .pr(px(COLUMN_GAP - DIVIDER_ROOM)),
+            )
         })
         .when(show_date, |this| {
-            this.child(label(Some(DATE_COLUMN), "DATE"))
+            this.child(
+                label(Some(date_width), "DATE")
+                    .pl(px(DIVIDER_ROOM))
+                    .pr(px(COLUMN_GAP - DIVIDER_ROOM))
+                    .cursor_pointer()
+                    .tooltip(mergeon_ui::tooltip(
+                        "Right-click to change the date format, drag the divider to resize",
+                    ))
+                    .context_menu_items({
+                        let weak = weak.clone();
+                        move |_, cx| date_format_items(weak.clone(), cx)
+                    }),
+            )
         })
-        .child(label(Some(HASH_COLUMN), "HASH"))
+        .child(
+            label(Some(hash_width), "HASH")
+                .pl(px(DIVIDER_ROOM))
+                .pr(px(COLUMN_GAP - DIVIDER_ROOM)),
+        )
+        .when(measured && show_author, |this| {
+            this.child(boundary_handle(
+                weak.clone(),
+                ColumnDivider::MessageAuthor,
+                author_left,
+                resizing == Some(ColumnDivider::MessageAuthor),
+                cx,
+            ))
+        })
+        .when(measured && show_author, |this| {
+            this.child(boundary_handle(
+                weak.clone(),
+                ColumnDivider::AuthorDate,
+                author_edge,
+                resizing == Some(ColumnDivider::AuthorDate),
+                cx,
+            ))
+        })
+        .when(measured && show_date, |this| {
+            this.child(boundary_handle(
+                weak.clone(),
+                ColumnDivider::DateHash,
+                date_edge,
+                resizing == Some(ColumnDivider::DateHash),
+                cx,
+            ))
+        })
+        .when(measured, |this| {
+            this.child(boundary_handle(
+                weak,
+                ColumnDivider::HashEnd,
+                hash_edge,
+                resizing == Some(ColumnDivider::HashEnd),
+                cx,
+            ))
+        })
         .into_any_element()
 }
 
 /// Fecha corta para la columna (Señal: «hoy 11:48», «10 nov»): lo reciente,
 /// relativo y abreviado (`24 min ago`); lo demás, la fecha compacta.
-pub(crate) fn compact_date(commit: &CommitRow) -> String {
+/// Las entradas del menú de la columna DATE, con la activa marcada.
+fn date_format_items(weak: WeakEntity<CommitHistoryList>, cx: &mut App) -> Vec<MenuItem> {
+    let current = weak
+        .read_with(cx, |list, _| list.date_format)
+        .unwrap_or_default();
+    [
+        (
+            CommitDateFormat::Default,
+            "Default (relative and short dates)",
+        ),
+        (CommitDateFormat::Iso, "YYYY-MM-DD HH:MM:SS"),
+    ]
+    .into_iter()
+    .map(|(format, label)| {
+        let weak = weak.clone();
+        MenuItem::new(label)
+            .checked(current == format)
+            .on_click(move |_, cx| {
+                let _ = weak.update(cx, |list, cx| list.pick_date_format(format, cx));
+            })
+    })
+    .collect()
+}
+
+pub(crate) fn compact_date(commit: &CommitRow, format: CommitDateFormat) -> String {
+    if format == CommitDateFormat::Iso {
+        return mergeon_model::format::format_iso_date(commit.full_date.as_str());
+    }
     let relative = commit.date.as_str();
     if let Some(amount) = relative.strip_suffix(" ago") {
         let amount = amount
@@ -1590,11 +2078,24 @@ impl Render for CommitHistoryList {
             .inset_0()
         };
 
+        // Mientras se arrastra el borde de una columna, la lista recibe los
+        // movimientos del ratón de toda la ventana.
+        let tracker = {
+            let entity = cx.weak_entity();
+            drag_tracker(
+                self.resizing_divider.is_some(),
+                entity,
+                |list, position, _, cx| list.resize_column_to(position, cx),
+                |list, _, cx| list.finish_column_resize(cx),
+            )
+        };
+
         shell
             .flex()
             .flex_col()
             .child(measure)
-            .child(self.render_column_header())
+            .child(tracker)
+            .child(self.render_column_header(cx.weak_entity()))
             .child(
                 div()
                     .relative()

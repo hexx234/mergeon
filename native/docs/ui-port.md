@@ -1,3 +1,15 @@
+## Pestañas del proyecto
+
+La barra superior (`AppShell::render_tab_bar`) usa pestañas de tipo navegador:
+la **activa** pinta el fondo del contenido (`palette.background`), llega hasta
+el borde inferior de la barra y tapa el filete de separación, así que queda
+**unida a la ventana principal**; las inactivas usan `palette.bg_pressed` sobre
+una banda `palette.bg_base` (`bg_pressed` es un escalón más claro que el fondo
+en el tema oscuro), con `rounded_t` y texto apagado. El icono, el nombre y la X
+se pintan **dentro del mismo elemento con fondo**: la X es hija de la tarjeta,
+no un botón hermano, así que no corta el color de fondo. El filete de la barra se
+pinta como hijo **antes** de las pestañas para que la activa lo cubra.
+
 # Port de la interfaz de Mergeon a GPUI
 
 La interfaz Vue (`src/`) es la **especificación**: mismas pantallas, mismos

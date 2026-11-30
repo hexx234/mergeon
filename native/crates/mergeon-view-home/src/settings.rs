@@ -6,14 +6,16 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px, relative,
+    InteractiveElement as _, IntoElement, MouseButton, NavigationDirection, ParentElement as _,
+    Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    point, px, relative,
 };
 use mergeon_app::{AppEvent, AppModel};
 use mergeon_ui::{ActivePaletteExt as _, Lucide, Radius};
 
-use crate::github_accounts::{GitHubAccountsEvent, GitHubAccountsManager};
-use crate::help::{about_panel, shortcuts_panel, update_settings};
+use crate::ai_settings::AiSettingsPanel;
+use crate::general::GeneralPanel;
+use crate::help::{about_panel, update_settings};
 use crate::parts::{lucide, plain_button};
 use crate::preferences::{PreferencesPanel, PreferencesSection};
 use crate::shortcuts::ShortcutsPanel;
@@ -22,19 +24,21 @@ use crate::shortcuts::ShortcutsPanel;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsSection {
     #[default]
+    General,
     Appearance,
     Git,
+    Ai,
     Shortcuts,
-    Accounts,
     Help,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 5] = [
+    pub const ALL: [SettingsSection; 6] = [
+        SettingsSection::General,
         SettingsSection::Appearance,
         SettingsSection::Git,
+        SettingsSection::Ai,
         SettingsSection::Shortcuts,
-        SettingsSection::Accounts,
         SettingsSection::Help,
     ];
 
@@ -42,10 +46,11 @@ impl SettingsSection {
     /// `shortcuts`, `accounts`, `help`).
     pub fn key(self) -> &'static str {
         match self {
+            Self::General => "general",
             Self::Appearance => "appearance",
             Self::Git => "git",
+            Self::Ai => "ai",
             Self::Shortcuts => "shortcuts",
-            Self::Accounts => "accounts",
             Self::Help => "help",
         }
     }
@@ -54,20 +59,22 @@ impl SettingsSection {
     /// `v-else` del original.
     pub fn parse(key: &str) -> Self {
         match key {
+            "general" => Self::General,
             "appearance" => Self::Appearance,
             "git" => Self::Git,
+            "ai" => Self::Ai,
             "shortcuts" => Self::Shortcuts,
-            "accounts" => Self::Accounts,
             _ => Self::Help,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Git => "Git",
+            Self::Ai => "AI",
             Self::Shortcuts => "Shortcuts",
-            Self::Accounts => "Accounts",
             Self::Help => "Help / About",
         }
     }
@@ -75,18 +82,20 @@ impl SettingsSection {
     /// La sección de `PreferencesPanel` que muestra, si es una de las suyas.
     fn preferences(self) -> Option<PreferencesSection> {
         match self {
+            Self::General => None,
             Self::Appearance => Some(PreferencesSection::Appearance),
             Self::Git => Some(PreferencesSection::Git),
-            Self::Shortcuts | Self::Accounts | Self::Help => None,
+            Self::Ai | Self::Shortcuts | Self::Help => None,
         }
     }
 
     fn icon(self) -> Lucide {
         match self {
+            Self::General => Lucide::Settings2,
             Self::Appearance => Lucide::Palette,
             Self::Git => Lucide::GitBranch,
+            Self::Ai => Lucide::Sparkles,
             Self::Shortcuts => Lucide::Keyboard,
-            Self::Accounts => Lucide::Users,
             Self::Help => Lucide::CircleQuestionMark,
         }
     }
@@ -108,8 +117,11 @@ pub struct SettingsView {
     /// El último `initialSection` visto, para reaccionar solo cuando cambia.
     initial_section: String,
     preferences: Entity<PreferencesPanel>,
+    /// Settings → General; se crea la primera vez que se entra en la sección.
+    general: Option<Entity<GeneralPanel>>,
+    /// Settings → AI; se crea la primera vez que se entra en la sección.
+    ai: Option<Entity<AiSettingsPanel>>,
     shortcuts: Entity<ShortcutsPanel>,
-    accounts: Entity<GitHubAccountsManager>,
     body_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -130,8 +142,11 @@ impl SettingsView {
                 cx,
             )
         });
+        let general = (section == SettingsSection::General)
+            .then(|| cx.new(|cx| GeneralPanel::new(window, cx)));
+        let ai =
+            (section == SettingsSection::Ai).then(|| cx.new(|cx| AiSettingsPanel::new(window, cx)));
         let shortcuts = cx.new(|cx| ShortcutsPanel::new(window, cx));
-        let accounts = cx.new(|cx| GitHubAccountsManager::new(true, cx));
 
         let subscriptions = vec![
             cx.observe_in(&model, window, |this, model, window, cx| {
@@ -149,13 +164,6 @@ impl SettingsView {
                     this.initial_section = section.clone();
                 }
             }),
-            cx.subscribe(&accounts, |this, _, event: &GitHubAccountsEvent, cx| {
-                if *event == GitHubAccountsEvent::AddAccount {
-                    // `@add-account="emit('add-account')"` → `addAccountFromSettings`
-                    this.model
-                        .update(cx, |model, cx| model.add_account_from_settings(cx));
-                }
-            }),
         ];
 
         Self {
@@ -163,8 +171,9 @@ impl SettingsView {
             section,
             initial_section,
             preferences,
+            general,
+            ai,
             shortcuts,
-            accounts,
             body_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -192,6 +201,12 @@ impl SettingsView {
         }
         self.section = section;
         self.body_scroll.set_offset(point(px(0.), px(0.)));
+        if section == SettingsSection::General && self.general.is_none() {
+            self.general = Some(cx.new(|cx| GeneralPanel::new(window, cx)));
+        }
+        if section == SettingsSection::Ai && self.ai.is_none() {
+            self.ai = Some(cx.new(|cx| AiSettingsPanel::new(window, cx)));
+        }
         if let Some(preferences_section) = section.preferences() {
             if was_preferences {
                 // Appearance y Git son el mismo formulario con otro `section`.
@@ -253,14 +268,27 @@ impl SettingsView {
         // `.settings-body > * { max-width: 720px }`
         let content = div().max_w(px(720.));
         match self.section {
+            SettingsSection::General => {
+                let content = match &self.general {
+                    Some(general) => content.child(general.clone()),
+                    None => content,
+                };
+                content.into_any_element()
+            }
             SettingsSection::Appearance | SettingsSection::Git => {
                 content.child(self.preferences.clone()).into_any_element()
+            }
+            SettingsSection::Ai => {
+                let content = match &self.ai {
+                    Some(ai) => content.child(ai.clone()),
+                    None => content,
+                };
+                content.into_any_element()
             }
             SettingsSection::Shortcuts => content
                 .w_full()
                 .child(self.shortcuts.clone())
                 .into_any_element(),
-            SettingsSection::Accounts => content.child(self.accounts.clone()).into_any_element(),
             SettingsSection::Help => content
                 // `.help-content`: ocupa el ancho disponible (hasta 720 px); con
                 // `items_start` cada bloque medía solo lo de su contenido y la
@@ -271,7 +299,6 @@ impl SettingsView {
                 .gap(px(28.))
                 .child(about_panel(cx))
                 .child(update_settings(cx))
-                .child(shortcuts_panel(cx))
                 .child(
                     // `.window-actions`
                     div()
@@ -319,28 +346,47 @@ impl Render for SettingsView {
             .min_h_0()
             .bg(palette.background)
             .text_color(palette.foreground)
+            // Botones laterales del ratón (4 y 5) como en el navegador: vuelven
+            // a lo que se estaba viendo. No hay historial propio, así que las
+            // dos direcciones hacen lo mismo que "Back".
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(SettingsEvent::Close);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(SettingsEvent::Close);
+                }),
+            )
             .child(
                 // `header`
                 div()
                     .flex()
                     .flex_shrink_0()
                     .items_center()
-                    .gap(px(20.))
-                    .px(px(24.))
-                    .py(px(16.))
+                    .gap(px(12.))
+                    .px(px(20.))
+                    // Cabecera pegada: 4px arriba y abajo (antes 16 y luego 8).
+                    .py(px(4.))
                     .border_b_1()
                     .border_color(palette.border)
                     .child(
                         mergeon_ui::button("settings-back")
                             .ghost()
+                            .sm()
                             .icon(Lucide::ArrowLeft)
                             .label("Back")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
                     )
                     .child(
                         div()
-                            .text_size(px(20.))
-                            .line_height(relative(1.5))
+                            .text_size(px(17.))
+                            .line_height(relative(1.25))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Settings"),
                     ),

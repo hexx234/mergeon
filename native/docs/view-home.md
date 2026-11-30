@@ -36,16 +36,20 @@ Todas las vistas leen `AppModel::global(cx)`; no reciben datos por parámetro.
 |---|---|
 | `init(cx)` | Crea la caché de avatares. No registra acciones ni atajos (los globales son de la cáscara, vía `AppModel::handle_shortcut`). |
 | `handle_dialog_request(&DialogRequest, window, cx) -> bool` | Abre `Launcher`, `GitHubAccount`, `GitHubRepositoryPicker` o `CloneFromUrl`; `false` si la petición es de otro crate. |
-| `HomeView::new(window, cx)` | El inicio. Lectores: `selected_repo_path()`, `active_summary_tab()`, `is_group_expanded(name)`, `is_refreshing_github_account()`. Acciones: `select_repository(path, cx)`, `set_summary_tab(tab, cx)`, `toggle_repository_group(name, cx)`. |
-| `recent_entries(&AppModel)`, `repository_groups(&[RepositoryEntry])`, `stat_rows(&RepositorySummary)` | Los `computed` del inicio, como funciones puras. |
+| `HomeView::new(window, cx)` | El inicio en dos columnas (ver «El inicio» abajo). Lectores: `selected_repo_path()`, `section()`, `search_query()`. Acciones: `select_repository(path, cx)`, `set_section(HomeSection, cx)`, `set_search_query(query, cx)`. |
+| `HomeSection` | Una sola lista, `Recent`: todos los repositorios abiertos antes, locales o remotos, sin distinción. `label()`. |
+| `RepositorySort` | Orden de la lista: `Recent` (los más recientes primero, abiertos al principio) o `Name` (alfabético). |
+| `recent_entries(&AppModel)` | El `computed` de la lista, como función pura. |
 | `SettingsView::new(window, cx)` | Settings completo. `section()`, `set_section(section, window, cx)`. Emite `SettingsEvent`. |
-| `SettingsSection` | `Appearance`, `Git`, `Accounts`, `Help`; `key()`, `parse(key)`, `label()`. |
-| `PreferencesPanel::new(section, window, cx)` | Formulario de identidad, auto-fetch y tema (`PreferencesSection::{All, Appearance, Git}`). |
-| `GitHubAccountsManager::new(embedded, cx)` | Lista de cuentas. Emite `GitHubAccountsEvent`. |
-| `about_panel(cx)`, `update_settings(cx)`, `shortcuts_panel(cx)` | Las tres piezas de Help / About, sin estado. |
+| `SettingsSection` | `General`, `Appearance`, `Git`, `AI`, `Shortcuts`, `Help`; `key()`, `parse(key)`, `label()`. Los botones laterales del ratón (4 y 5, `MouseButton::Navigate`) cierran Settings igual que "Back". Una clave desconocida cae en Help. |
+| `PreferencesPanel::new(section, window, cx)` | Formulario de identidad, auto-fetch, tema (claro / oscuro / seguir al sistema) y paleta de acento (8 círculos con el color de marca y el de apoyo; `ThemeAccent`) (`PreferencesSection::{All, Appearance, Git}`). |
+| `GeneralPanel::new(window, cx)` | Settings → General: intérprete de la pestaña Terminal (`TerminalShell::{System, PowerShell, GitBash}`, `settings.terminalShell`) y de dónde sale el `git` (`GitImplementation::{System, Custom}` + `settings.gitPath`, con diálogo "Browse…"). Mergeon no trae git propio: lanza uno externo (`mergeon_gitcmd::set_git_program`). |
+| `AiSettingsPanel::new(window, cx)` | Settings → AI: URL del proveedor, tipo de API (`Chat` / `OpenAI Responses`), clave (con botón para mostrarla), modelo y prompt propio (4 líneas). Al completar URL y clave pide `GET {base}/models` y llena el selector; la ruta se completa sola (`/v1`, `/chat/completions`, `/responses`). |
+| `GitHubAccountsManager::new(embedded, cx)` | Lista de cuentas (solo dentro del diálogo `open_github_accounts_dialog`, al que lleva "Manage accounts" del inicio). Emite `GitHubAccountsEvent`. |
+| `about_panel(cx)`, `update_settings(cx)` | Las dos piezas de Help / About, sin estado (la chuleta de atajos vive en Settings → Shortcuts). |
 | `update_status_text`, `update_action_label`, `update_action_disabled` | Los textos de `UpdateSettings.vue` sobre `UpdaterState`. |
 | `open_repository_launcher(window, cx) -> DialogId` | "Open repository": "Open Local" (selector del sistema), "Clone from GitHub", "Clone from URL" y un campo para escribir o pegar la ruta (`RepositoryPathField`: valida con `AppModel::check_typed_repository_path`, Enter o "Open" abre). |
-| `open_clone_from_url_dialog(window, cx) -> Entity<CloneFromUrlDialog>` | "Clone from URL": URL (HTTPS, SSH, `git@host:org/repo.git`, `file://` o ruta), carpeta donde clonar (se escribe o "Browse…") y nombre de la carpeta nueva (sale de la URL hasta que se edita; vaciarlo vuelve a seguirla). "Clone" valida (`mergeon_app::clone_url`), comprueba el destino en disco y llama a `AppModel::clone_repository` (mismo progreso, cola, credenciales HTTPS y avisos que el de GitHub); al terminar lo abre con `handle_repository_cloned_from` y se cierra (aunque el diálogo ya se haya cerrado, el clon se abre). Errores bajo cada campo (`clone-url-error`, `clone-url-folder-error`, `clone-url-name-error`) y el de git (`clone-url-clone-error`), sin las credenciales de la URL. Lectores: `is_cloning()`, `errors()`, `clone_path(cx)`. |
+| `open_clone_from_url_dialog(window, cx) -> Entity<CloneFromUrlDialog>` | "Clone": diálogo genérico, sin GitHub: URL (HTTPS, SSH, `git@host:org/repo.git`, `file://` o ruta), carpeta donde clonar (se escribe o "Browse…") y nombre de la carpeta nueva (sale de la URL hasta que se edita; vaciarlo vuelve a seguirla). "Clone" valida (`mergeon_app::clone_url`), comprueba el destino en disco y llama a `AppModel::clone_repository` (mismo progreso, cola, credenciales HTTPS y avisos que el de GitHub); al terminar lo abre con `handle_repository_cloned_from` y se cierra (aunque el diálogo ya se haya cerrado, el clon se abre). Errores bajo cada campo (`clone-url-error`, `clone-url-folder-error`, `clone-url-name-error`) y el de git (`clone-url-clone-error`), sin las credenciales de la URL. Lectores: `is_cloning()`, `errors()`, `clone_path(cx)`. |
 | `RepositoryPathField::new(on_open, window, cx)` | El campo de ruta con su error bajo él (`repository-path-error`). |
 | `open_repository_path_dialog(description, window, cx, on_open, on_cancel) -> DialogId` | "Open a local repository": el campo de ruta como diálogo. La cáscara lo ofrece si el selector de carpetas falla o, en Linux, si a los 2 s no apareció (sin portal GPUI espera para siempre); el selector no se cancela y, si al final elige, cierra este diálogo. |
 | `open_credentials_dialog(request, window, cx, on_answer) -> Entity<CredentialsDialog>` | "Sign in to <host>": usuario, contraseña/token enmascarado, "Remember with Git's credential helper" (solo con helper configurado) y aviso si las anteriores se rechazaron. Lo abre `ShellUiHost::ask_credentials`. |
@@ -53,7 +57,6 @@ Todas las vistas leen `AppModel::global(cx)`; no reciben datos por parámetro.
 | `open_github_repository_picker(window, cx) -> Entity<GitHubRepositoryPicker>` | "Clone From GitHub". |
 | `open_github_accounts_dialog`, `open_preferences_dialog`, `open_shortcuts_dialog`, `open_about_dialog` | Los mismos paneles como diálogo (la app original solo los monta incrustados). |
 | `set_avatar_fetcher(fetcher, cx)`, `AvatarCache` | Sustituye la descarga de avatares (tests, galería). |
-| `markdown::{render_readme, sanitize_markdown_url}` y sus tipos (`Block`, `Inline`, `Run`, `Marks`, `Image`, `ListItem`, `Align`) | El README del inicio ya interpretado (ver «README» abajo). |
 | `util::{parent_folder_name, format_repository_size, join_local_path, is_permanent_auth_error, is_transient_auth_error, locale_compare}` | Funciones puras de los componentes. |
 
 Un `open_*` llamado con su diálogo ya abierto devuelve el que hay.
@@ -81,8 +84,36 @@ en `AppModel`.
 | Alta de cuenta | `reset_login`, `start_login`, `login_with_token`, `copy_user_code`, `open_verification_page`, `open_install_page`, `cancel_login`, `handle_account_added`, `close_account_dialog` |
 | Selector de repositorios | `list_all_repositories`, `cancel_repository_requests`, `refresh_account`, `pick_directory`, `clone_repository`, `handle_repository_cloned`, `open_external` |
 | Cuentas | `set_active_account`, `confirm` + `remove_account`, `add_account_from_settings` |
-| Preferencias | `get_identity`, `set_identity`, `save_auto_fetch_settings`, `set_desktop_notifications_enabled` (Notifications), `set_dark`; editor externo (Settings → Git): `detect_editors`, `save_external_editor` |
+| Preferencias | `get_identity`, `set_identity`, `save_auto_fetch_settings`, `set_desktop_notifications_enabled` (Notifications), `set_dark`; editor externo (Settings → Git): `detect_editors`, `save_external_editor`; proveedor de IA (Settings → AI): `ai_settings`, `save_ai_settings`, `fetch_ai_models` |
 | Help / About | `open_external`, `activate_update`, `request_minimize`, `request_quit` |
+
+## El inicio
+
+Dos columnas, como el diseño de referencia:
+
+- **Izquierda (`#home-commands`)**: los comandos, alineados a la izquierda.
+  `Recent repositories` enseña todos los repositorios abiertos antes;
+  `Add local repository…` abre el selector de carpetas (`open_local_repository`),
+  `Clone remote repository…` el de GitHub (`open_github_picker`),
+  `Repository settings…` lleva a `Settings → Git` y `Clear recent…` vacía la
+  lista de recientes (con confirmación).
+- **Derecha (`#home-toolbar` + `#home-repositories`)**: selector de orden
+  (`home-sort`: Recently opened / Name), buscador (`home-search`) y lista de
+  repositorios. El selector es compacto y va a la izquierda del buscador: no lo
+  sustituye, el campo de búsqueda conserva su ancho. Cada fila enseña nombre,
+  rama conocida entre paréntesis, ruta y un punto si está abierto;
+  un clic la marca, el doble clic la abre. El menú contextual (botón derecho)
+  trae `Open repository`, `Show in Folder`, `Repository settings…` y
+  `Remove from list` (`home::home_repository_menu`). Abrir (clic en el menú o
+  doble clic en la fila) entra siempre en All Commits, nunca en Terminal.
+- **El buscador** filtra por nombre o por ruta, sin distinguir mayúsculas.
+- **Rutas que ya no existen**: al entrar (y cada vez que cambia la lista) se
+  comprueba `Path::is_dir` de cada ruta en un hilo de fondo. Las que faltan se
+  pintan apagadas, llevan la etiqueta `Missing` y su menú deja `Open
+  repository` y `Repository settings…` deshabilitados.
+
+`HomeView` pinta desde una copia de lo que enseña (`HomeShown`) y solo se
+repinta cuando cambia eso, no con cualquier aviso del modelo.
 
 ## Galería y capturas
 
@@ -105,19 +136,19 @@ Casos capturados, en claro y oscuro: `001`–`008`, `010`–`015`, `020`–`026`
 
 ## Tests
 
-`cargo test -p mergeon-view-home`: 86 tests (`src/tests/` y los unitarios de
+`cargo test -p mergeon-view-home`: 108 tests (`src/tests/` y los unitarios de
 cada módulo), con el modelo real, repositorios git temporales, GitHub
 guionizado y ventanas sin pantalla.
 
 | Original | Aquí |
 |---|---|
-| `Dashboard.test.js` (8) | `tests/home.rs`: 7 portados y 8 propios. |
+| `Dashboard.test.js` (8) | `tests/home.rs`: los flujos del inicio en dos columnas (comandos, buscador, rutas desaparecidas, menú contextual y navegación). |
 | `GitHubRepositoryPicker.test.js` (9) | `tests/github_picker.rs`: los 9 en 8 tests (el de «clona a través de `useGit`» queda dentro de los de clonado) y 5 propios. |
 | `GitHubAccountDialog.test.js` (2) | `tests/github_account.rs`: los 2 y 5 propios. |
 | `GitHubAccountsManager.test.js` (3) | `tests/github_accounts.rs`: los 3 y 2 propios. |
 | `PreferencesDialog.test.js` (4) | `tests/preferences.rs`: los 4 y 3 propios. |
 | `UpdateSettings.test.js` (3) | `tests/settings.rs` (interacción) y `help.rs` (textos). |
-| sin test original | `tests/launcher.rs`, `tests/settings.rs`, `tests/readme.rs`, `markdown.rs`, `readme.rs`, `util.rs`, `avatar.rs`. |
+| sin test original | `tests/launcher.rs`, `tests/settings.rs`, `util.rs`, `avatar.rs`. |
 
 Cómo se portó lo que no tiene equivalente directo:
 
@@ -165,36 +196,6 @@ deduplicación es de `AppModel::load_repository_summary`, no de la vista).
 
 Corregido respecto del original: la URL de un enlace del README ya no se
 escapa dos veces (un `&` llega como `&`).
-
-## README
-
-`markdown::render_readme` interpreta el README con `pulldown-cmark`
-(CommonMark + tablas, tachado, listas de tareas y avisos `> [!NOTE]` de GFM)
-y traduce el HTML incrustado, en bloques y dentro de un párrafo: `<p>`/`<div>`
-(`align="center"`/`right`, `<center>`), `<h1>`–`<h6>`, `<a href>`, `<img>`,
-`<br>`, `<b>`/`<strong>`, `<i>`/`<em>`, `<code>`/`<kbd>`, `<s>`/`<del>`,
-`<details>`/`<summary>` (siempre desplegado), `<ul>`/`<ol>`/`<li>`,
-`<blockquote>`, `<hr>`; el resto de etiquetas se descarta dejando su texto, y
-los comentarios y `<script>`/`<style>` desaparecen. Las URL sueltas pasan a ser
-enlaces. Los destinos pasan por `sanitize_markdown_url` (http/https/mailto y
-rutas relativas; lo demás, `#`) y solo se abren fuera los http/https/mailto,
-como antes.
-
-Imágenes: un párrafo hecho solo de imágenes es `Block::Images` (una fila con
-`flex-wrap`); cada imagen es un badge (URL de shields.io, `badge`, CI…, o
-imagen pequeña dentro de un enlace) que se pinta como pastilla `Outline` con
-su `alt`, o una imagen grande que se pinta `[alt]` atenuado. Dentro de una
-frase, lo mismo como tramos de texto.
-
-Rendimiento: `HomeView` guarda un `readme::ReadmeDocument` por hash del texto
-(se interpreta una vez) y lo pinta con `list()` de GPUI (alturas variables):
-cada frame construye solo los bloques visibles; una lista de primer nivel va
-en una fila por elemento. Cada párrafo es un único `StyledText` con estilos
-por tramo (antes, un `div` por palabra). Con un README de 3.000 líneas, en la
-ventana de test (sin GPU ni texto real): 406,6 ms por frame antes y 1,4–1,5 ms
-después; la interpretación cuesta 5 ms y solo se hace una vez. El resaltado de
-los bloques de código es el del diff (`mergeon_view_diff::highlight`), se
-calcula la primera vez que se pinta cada bloque y se guarda en el documento.
 
 ## Pendiente
 

@@ -304,16 +304,6 @@ impl TestApp {
         view
     }
 
-    /// Pone en la ventana una vista ya creada (o nada): lo que estaba deja
-    /// de pintarse, como el inicio cuando se abre un repositorio.
-    pub fn put(&self, cx: &mut TestAppContext, view: Option<AnyView>) {
-        self.stage.update(cx, |stage, cx| {
-            stage.content = view;
-            cx.notify();
-        });
-        self.settle(cx);
-    }
-
     /// Deja que terminen los trabajos pendientes.
     pub fn settle(&self, cx: &mut TestAppContext) {
         cx.run_until_parked();

@@ -16,48 +16,144 @@ use crate::support::{TestApp, TestRepo};
 // ---------------------------------------------------------------------------
 
 #[gpui_kit::test]
-async fn shows_a_detached_label_with_the_short_hash_instead_of_the_literal_head_label(
-    cx: &mut TestAppContext,
-) {
+async fn the_search_button_opens_the_commit_search(cx: &mut TestAppContext) {
     let app = TestApp::new(cx);
     let repo = TestRepo::new();
-    repo.git(&["checkout", "-q", "--detach"]);
-    let hash = repo.head_short();
+    app.open(&repo, cx).await;
+    app.model.update(cx, |model, cx| {
+        model.handle_change_view(mergeon_model::workspace_tabs::WorkspaceSection::Changes, cx);
+    });
+    let focused = std::rc::Rc::new(std::cell::Cell::new(0));
+    cx.update(|cx| {
+        let focused = focused.clone();
+        cx.subscribe(&app.model, move |_, event: &mergeon_app::AppEvent, _| {
+            if matches!(event, mergeon_app::AppEvent::FocusCommitSearch) {
+                focused.set(focused.get() + 1);
+            }
+        })
+        .detach();
+    });
+
+    // La lupa está junto a Operation log y es la única entrada a la búsqueda.
+    assert!(app.exists(cx, "toolbar-search-button"));
+    assert!(!app.exists(cx, "toolbar-search"));
+    assert!(!app.exists(cx, "toolbar-branch-button"));
+    app.click(cx, "toolbar-search-button");
+
+    assert_eq!(focused.get(), 1);
+}
+
+/// Con la ventana estrecha la barra sigue en una fila y los íconos de la
+/// derecha (lupa incluida) no se salen.
+/// Un solo botón a la derecha muestra u oculta el panel de detalles del
+/// commit: el sitio es el mismo y cambia el ícono.
+#[gpui_kit::test]
+async fn the_inspector_button_swaps_its_icon_to_hide_and_show_the_panel(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx);
+    let repo = TestRepo::new();
     app.open(&repo, cx).await;
 
-    assert_eq!(
-        app.label(cx, "toolbar-branch"),
-        Some(format!("Detached · {hash}"))
+    assert!(
+        app.model
+            .read_with(cx, |model, _| model.commit_inspector_visible())
     );
+    assert!(app.exists(cx, "toolbar-hide-inspector"));
+    assert!(!app.exists(cx, "toolbar-show-inspector"));
+
+    app.click(cx, "toolbar-hide-inspector");
+    assert!(
+        !app.model
+            .read_with(cx, |model, _| model.commit_inspector_visible())
+    );
+    assert!(app.exists(cx, "toolbar-show-inspector"));
+    assert!(!app.exists(cx, "toolbar-hide-inspector"));
+
+    app.click(cx, "toolbar-show-inspector");
+    assert!(
+        app.model
+            .read_with(cx, |model, _| model.commit_inspector_visible())
+    );
+    assert!(app.exists(cx, "toolbar-hide-inspector"));
+}
+
+/// El botón de detalles del commit solo existe en All Commits: se oculta en
+/// Local Changes, Terminal y cualquier otra vista.
+#[gpui_kit::test]
+async fn the_inspector_button_only_shows_in_all_commits(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx);
+    let repo = TestRepo::new();
+    app.open(&repo, cx).await;
+
+    assert!(app.exists(cx, "toolbar-hide-inspector"));
+    for view in [
+        mergeon_model::workspace_tabs::WorkspaceSection::Changes,
+        mergeon_model::workspace_tabs::WorkspaceSection::Commits,
+    ] {
+        app.model
+            .update(cx, |model, cx| model.handle_change_view(view, cx));
+        let present = view == mergeon_model::workspace_tabs::WorkspaceSection::Commits;
+        assert_eq!(
+            app.exists(cx, "toolbar-hide-inspector") || app.exists(cx, "toolbar-show-inspector"),
+            present,
+            "el botón en {view:?}"
+        );
+    }
+}
+
+/// La franja de estado añade los tres contadores junto al upstream.
+#[gpui_kit::test]
+async fn the_status_bar_shows_pull_push_and_pending_change_counts(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx);
+    let repo = TestRepo::new();
+    app.open(&repo, cx).await;
+
+    for id in ["status-to-pull", "status-to-push", "status-changes"] {
+        assert!(app.exists(cx, id), "falta el contador {id}");
+    }
+    // Icono y número en la misma fila (no uno encima del otro).
+    for key in ["status-to-pull", "status-to-push", "status-changes"] {
+        let (icon, count) = app.in_window(cx, |window, _| {
+            (
+                window.find(format!("{key}-icon")).bounds(),
+                window.find(format!("{key}-count")).bounds(),
+            )
+        });
+        let icon_mid = f32::from(icon.origin.y) + f32::from(icon.size.height) / 2.;
+        let count_mid = f32::from(count.origin.y) + f32::from(count.size.height) / 2.;
+        assert!(
+            (icon_mid - count_mid).abs() < 2.,
+            "{key} va en dos líneas: {icon_mid} vs {count_mid}"
+        );
+        assert!(
+            f32::from(icon.origin.x) < f32::from(count.origin.x),
+            "{key}: el icono va antes del número"
+        );
+    }
 }
 
 #[gpui_kit::test]
-async fn shows_the_commit_head_is_parked_on_while_on_a_branch(cx: &mut TestAppContext) {
-    let app = TestApp::new(cx);
+async fn the_narrow_toolbar_keeps_the_icons_inside_the_window(cx: &mut TestAppContext) {
+    let narrow = TestApp::with_width(700., cx);
     let repo = TestRepo::new();
-    let hash = repo.head_short();
-    app.open(&repo, cx).await;
+    narrow.open(&repo, cx).await;
+    let (fetch, search, explorer) = narrow.in_window(cx, |window, _| {
+        (
+            window.find("toolbar-fetch").bounds(),
+            window.find("toolbar-search-button").bounds(),
+            window.find("toolbar-open-explorer").bounds(),
+        )
+    });
 
-    // El nombre del repositorio ya está en su pestaña: la barra no lo repite.
-    assert!(!app.exists(cx, "toolbar-repo-name"));
-    assert_eq!(app.label(cx, "toolbar-branch").as_deref(), Some("main"));
-    assert_eq!(
-        app.label(cx, "toolbar-head"),
-        Some(format!("Current commit · HEAD is at {hash}"))
+    // Una sola fila: la lupa cae dentro de la banda vertical de las acciones.
+    assert!(
+        search.top() < fetch.bottom() && fetch.top() < search.bottom(),
+        "una sola fila: fetch {fetch:?} · search {search:?}"
     );
-}
-
-#[gpui_kit::test]
-async fn does_not_repeat_the_hash_when_the_detached_label_already_carries_it(
-    cx: &mut TestAppContext,
-) {
-    let app = TestApp::new(cx);
-    let repo = TestRepo::new();
-    repo.git(&["checkout", "-q", "--detach"]);
-    app.open(&repo, cx).await;
-
-    assert!(app.exists(cx, "toolbar-branch"));
-    assert!(!app.exists(cx, "toolbar-head"));
+    assert!(
+        f32::from(explorer.right()) <= 700.,
+        "explorer: {explorer:?}"
+    );
+    assert!(f32::from(search.right()) <= 700., "search: {search:?}");
 }
 
 #[gpui_kit::test]
@@ -71,9 +167,7 @@ async fn hides_repository_actions_when_no_repository_is_active(cx: &mut TestAppC
         "toolbar-push",
         "toolbar-stash",
         "toolbar-reflog",
-        "toolbar-new-branch",
         "toolbar-open-editor",
-        "toolbar-open-terminal",
         "toolbar-open-explorer",
         "toolbar-branch-button",
     ] {
@@ -115,49 +209,17 @@ async fn the_reflog_button_opens_the_reflog(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn new_branch_inspects_the_working_tree_and_opens_the_dialog(cx: &mut TestAppContext) {
+async fn explorer_opens_on_the_repository(cx: &mut TestAppContext) {
     let app = TestApp::new(cx);
     let repo = TestRepo::new();
     app.open(&repo, cx).await;
 
-    app.click(cx, "toolbar-new-branch");
-    app.wait_for_dialog(cx, "Create Branch");
-
-    // Sin cambios locales no hay nada que decidir sobre ellos.
-    app.in_window(cx, |window, cx| window.click("radio-stash", cx));
-    app.in_window(cx, |window, cx| {
-        window.input("topic", cx);
-    });
-    app.click(cx, "create-branch-submit");
-    app.wait_for(cx, "the new branch", |model| {
-        model
-            .active_repository()
-            .is_some_and(|repository| repository.current_branch.as_deref() == Some("topic"))
-    });
-    assert_eq!(repo.git(&["branch", "--show-current"]), "topic");
-    assert!(repo.git(&["stash", "list"]).is_empty());
-}
-
-#[gpui_kit::test]
-async fn terminal_and_explorer_open_on_the_repository(cx: &mut TestAppContext) {
-    let app = TestApp::new(cx);
-    let repo = TestRepo::new();
-    app.open(&repo, cx).await;
-
-    app.click(cx, "toolbar-open-terminal");
-    app.wait_until(cx, "the terminal", || !app.launcher.launched().is_empty());
-    let terminal = app.launcher.launched();
-    assert!(
-        terminal.iter().any(|launched| {
-            launched.cwd.as_deref() == Some(repo.path.as_path())
-                || launched.args.iter().any(|arg| arg.contains("demo"))
-        }),
-        "the terminal should open on the repository: {terminal:?}"
-    );
+    // El terminal propio vive en la pestaña Terminal, no en la barra.
+    assert!(!app.exists(cx, "toolbar-open-terminal"));
 
     app.click(cx, "toolbar-open-explorer");
     app.wait_until(cx, "the file explorer", || {
-        app.launcher.launched().len() > terminal.len()
+        !app.launcher.launched().is_empty()
     });
     assert!(
         app.launcher
@@ -267,7 +329,6 @@ async fn a_sequence_operation_blocks_the_actions_that_mutate(cx: &mut TestAppCon
         "toolbar-pull",
         "toolbar-push",
         "toolbar-stash",
-        "toolbar-new-branch",
     ] {
         app.click(cx, id);
     }
@@ -276,8 +337,10 @@ async fn a_sequence_operation_blocks_the_actions_that_mutate(cx: &mut TestAppCon
     assert!(app.host.prompts().is_empty());
 
     // Consultar el repositorio y salir de él sigue permitido.
-    app.click(cx, "toolbar-open-terminal");
-    app.wait_until(cx, "the terminal", || !app.launcher.launched().is_empty());
+    app.click(cx, "toolbar-open-explorer");
+    app.wait_until(cx, "the file explorer", || {
+        !app.launcher.launched().is_empty()
+    });
     app.click(cx, "toolbar-reflog");
     assert_eq!(app.dialogs(cx), ["Reflog"]);
 }
@@ -365,77 +428,8 @@ async fn the_indicator_lists_the_queue_and_cancels_from_its_popover(cx: &mut Tes
 // `@container repository-content (max-width: 900px)`
 // ---------------------------------------------------------------------------
 
-#[gpui_kit::test]
-async fn a_narrow_toolbar_moves_the_repository_chip_to_a_second_row(cx: &mut TestAppContext) {
-    let wide = TestApp::new(cx);
-    let repo = TestRepo::new();
-    wide.open(&repo, cx).await;
-    let (actions, chip) = wide.in_window(cx, |window, _| {
-        (
-            window.find("toolbar-fetch").bounds(),
-            window.find("toolbar-branch-button").bounds(),
-        )
-    });
-    assert!(
-        !wide
-            .shell
-            .read_with(cx, |shell, cx| shell.toolbar.read(cx).is_compact())
-    );
-    assert!(chip.top() < actions.bottom(), "one row when there is room");
-}
-
-#[gpui_kit::test]
-async fn a_narrow_window_uses_the_two_row_toolbar(cx: &mut TestAppContext) {
-    let narrow = TestApp::with_width(700., cx);
-    let repo = TestRepo::new();
-    narrow.open(&repo, cx).await;
-    let (actions, chip, right) = narrow.in_window(cx, |window, _| {
-        (
-            window.find("toolbar-fetch").bounds(),
-            window.find("toolbar-branch-button").bounds(),
-            window.find("toolbar-open-explorer").bounds(),
-        )
-    });
-
-    assert!(
-        narrow
-            .shell
-            .read_with(cx, |shell, cx| shell.toolbar.read(cx).is_compact())
-    );
-    assert!(chip.top() >= actions.bottom(), "the chip drops below");
-    assert!(
-        right.top() < chip.top(),
-        "the right buttons stay on the first row"
-    );
-}
-
-#[gpui_kit::test]
-async fn the_narrow_toolbar_keeps_the_search_inside_the_window(cx: &mut TestAppContext) {
-    let narrow = TestApp::with_width(852., cx);
-    let repo = TestRepo::new();
-    narrow.open(&repo, cx).await;
-    let (actions, search, explorer) = narrow.in_window(cx, |window, _| {
-        (
-            window.find("toolbar-fetch").bounds(),
-            window.find("toolbar-search").bounds(),
-            window.find("toolbar-open-explorer").bounds(),
-        )
-    });
-
-    assert!(search.top() >= actions.bottom(), "the search drops below");
-    assert!(f32::from(search.right()) <= 852., "search: {search:?}");
-    assert!(
-        f32::from(explorer.right()) <= 852.,
-        "explorer: {explorer:?}"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Señal: contadores, buscador y barra de estado
-// ---------------------------------------------------------------------------
-
-/// `main` con un commit propio sin publicar y otro de `origin/main` sin
-/// traer.
+/// Repositorio con la rama local y la remota separadas (uno por delante y otro
+/// por detrás): Pull lleva 1 y Push lleva 1.
 fn diverged_repo() -> TestRepo {
     let repo = TestRepo::new().with_origin();
     repo.commit_file("remote.txt", "remote\n", "Remote work");
@@ -481,38 +475,6 @@ async fn a_branch_in_sync_shows_no_counters(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn the_search_field_opens_the_commit_search(cx: &mut TestAppContext) {
-    let app = TestApp::new(cx);
-    let repo = TestRepo::new();
-    app.open(&repo, cx).await;
-    app.model.update(cx, |model, cx| {
-        model.handle_change_view(mergeon_model::workspace_tabs::WorkspaceSection::Changes, cx);
-    });
-    let focused = std::rc::Rc::new(std::cell::Cell::new(0));
-    cx.update(|cx| {
-        let focused = focused.clone();
-        cx.subscribe(&app.model, move |_, event: &mergeon_app::AppEvent, _| {
-            if matches!(event, mergeon_app::AppEvent::FocusCommitSearch) {
-                focused.set(focused.get() + 1);
-            }
-        })
-        .detach();
-    });
-
-    assert_eq!(
-        app.label(cx, "toolbar-search").as_deref(),
-        Some("Search commits, authors, hashes…")
-    );
-    app.click(cx, "toolbar-search");
-
-    assert_eq!(focused.get(), 1);
-    assert_eq!(
-        app.model.read_with(cx, |model, _| model.active_view()),
-        mergeon_model::workspace_tabs::WorkspaceSection::Commits
-    );
-}
-
-#[gpui_kit::test]
 async fn the_status_bar_only_shows_what_is_not_already_on_screen(cx: &mut TestAppContext) {
     let app = TestApp::new(cx);
     assert!(
@@ -544,32 +506,6 @@ async fn the_status_bar_only_shows_what_is_not_already_on_screen(cx: &mut TestAp
 }
 
 /// La rama de la barra es un botón: pide a la cáscara el selector de ramas.
-#[gpui_kit::test]
-async fn the_branch_button_asks_for_the_branch_picker(cx: &mut TestAppContext) {
-    let app = TestApp::new(cx);
-    let repo = TestRepo::new();
-    app.open(&repo, cx).await;
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let toolbar = app.shell.read_with(cx, |shell, _| shell.toolbar.clone());
-    cx.update(|cx| {
-        let asked = asked.clone();
-        cx.subscribe(
-            &toolbar,
-            move |_, event: &mergeon_view_toolbar::ToolbarEvent, _| {
-                if *event == mergeon_view_toolbar::ToolbarEvent::OpenBranchPicker {
-                    asked.set(asked.get() + 1);
-                }
-            },
-        )
-        .detach();
-    });
-
-    app.click(cx, "toolbar-branch-button");
-
-    assert_eq!(asked.get(), 1);
-}
-
-/// La barra en una fila mide 40px.
 #[gpui_kit::test]
 async fn the_toolbar_is_forty_pixels_tall(cx: &mut TestAppContext) {
     let app = TestApp::new(cx);

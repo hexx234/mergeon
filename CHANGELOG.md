@@ -5,6 +5,360 @@ Los cambios notables de Mergeon se documentan en este archivo. El formato sigue
 
 ## [Sin publicar]
 
+## [0.16.23] — 2026-11-30
+
+### Cambiado
+
+- **Iconos del menú contextual de commits**: `Checkout` usa `GitCommitVertical`
+  (línea vertical con un punto); `Create Branch` usa `GitBranchPlus`, el mismo
+  que estaba en la esquina superior derecha.
+- **Quitado el botón de New Branch de la barra superior** (el usuario lo
+  identificó como el icono Crash). Crear una rama sigue disponible en el menú
+  contextual del commit y con el atajo configurado; se retira solo el botón de
+  icono con tooltip `New Branch + shortcut`.
+
+## [0.16.22] — 2026-11-29
+
+### Corregido
+
+- **El buscador del inicio ya no queda tapado por el selector de orden**.
+  `mergeon_ui::select` ocupa todo el ancho por defecto; ahora se usa
+  `full_width(false)` dentro de un contenedor compacto de 180px a la izquierda
+  del buscador, que conserva su propio ancho y su placeholder. El test
+  `the_sort_combo_sits_next_to_a_visible_search_field` comprueba los dos anchos
+  y el orden de los controles.
+
+## [0.16.21] — 2026-11-29
+
+### Corregido
+
+- **La X de cierre ya comparte el fondo de la pestaña**: antes era un botón
+  hermano del texto y dejaba un rectángulo aparte; ahora icono, nombre y X viven
+  en la misma tarjeta con un único color de fondo. La pestaña activa sigue
+  unida al contenido y las inactivas siguen apagadas.
+- La X sigue oculta en las pestañas inactivas hasta pasar el ratón y su clic no
+  propaga la selección de la pestaña.
+
+
+## [0.16.20] — 2026-11-29
+
+### Corregido
+
+- **Los contadores de la barra inferior ya salen en una sola línea**: el icono
+  y el número de `N to pull`, `N to push` y `N changes` estaban apilados porque
+  a esos contenedores les faltaba `flex`/`flex_row`. Ahora cada fila tiene
+  altura fija, `whitespace_nowrap` y sus elementos van uno al lado del otro; el
+  test de interfaz compara las posiciones verticales del icono y del número.
+
+### Cambiado
+
+- **La configuración ya no se guarda en el directorio de usuario del sistema**:
+  `settings.json`, `logs/` y el resto del estado viven en el directorio de
+  trabajo del proceso (junto al ejecutable o desde donde se lance).
+  `MERGEON_USER_DATA_DIR` sigue sirviendo para perfiles alternativos.
+
+## [0.16.19] — 2026-11-29
+
+### Añadido
+
+- **Diálogo "Clone" genérico** desde `Clone remote repository…` del inicio:
+  Repository to clone, Destination, Subdirectory to create, Branch (por defecto
+  la cabecera remota), Repository type (personal / `--bare`), Initialize all
+  submodules y Download full history. Ya no depende de GitHub: cualquier URL
+  HTTPS, SSH, `file://` o ruta local se clona con `git clone` y se abre en All
+  Commits. Las opciones llegan hasta `git clone` (`--branch`, `--bare`,
+  `--recurse-submodules`, `--depth 1`).
+- **Orden de la lista del inicio**: ComboBox junto al buscador con "Recently
+  opened" y "Name" (alfabético). La fila muestra la rama conocida junto al
+  nombre y el menú contextual incluye "Show in Folder".
+- **Estado de All Commits**: la barra inferior añade commits por recibir, por
+  enviar y cambios sin commitear.
+
+### Cambiado
+
+- La columna izquierda del inicio ya no separa Local / Remote: un único
+  `Recent repositories` con todos los repositorios abiertos antes, y los
+  comandos van alineados a la izquierda.
+- **Abrir un repositorio desde el inicio entra siempre en All Commits**, tanto
+  desde el menú contextual como con doble clic; antes podía quedar en la
+  pestaña Terminal.
+
+### Confirmado
+
+- La pestaña activa sigue unida al contenido (sin filete inferior) y las demás
+  van apagadas; el botón `Show / Hide commit details` sigue solo en All Commits.
+
+## [0.16.18] — 2026-11-29
+
+### Cambiado
+
+- **El botón "Show / Hide commit details" solo aparece en All Commits**. En
+  Local Changes, Terminal y cualquier otra vista se oculta: ahí no hay panel
+  de detalles del commit y el icono solo despistaba. Se decide desde
+  `ToolbarState.show_inspector_button` (`model.active_view()`), así que el
+  botón aparece o desaparece en cuanto se cambia de vista.
+
+## [0.16.17] — 2026-11-29
+
+### Cambiado
+
+- **Pestañas del proyecto como en el navegador**: la pestaña activa usa el
+  fondo del contenido, ocupa toda la altura de la barra y **tapa el filete
+  inferior**, así que queda unida a la ventana principal en vez de ser un
+  rectángulo suelto. Las pestañas no elegidas van con `bg_pressed` (un escalón
+  apagado frente a la banda `bg_base`) y texto gris, para que se vea de un
+  vistazo cuál está activa. El separador de la barra ahora se pinta como hijo
+  antes que las pestañas; por eso la activa puede cubrirlo.
+
+### Corregido
+
+- Las pestañas tenían `h_full()` y en la tira con scroll no llegaban al borde:
+  ahora llevan la altura explícita de la barra (`TAB_BAR_HEIGHT`).
+
+## [0.16.16] — 2026-11-29
+
+### Corregido
+
+- **La cabecera de columnas de All Commits ya se lee entera**: el texto de
+  `AUTHOR`, `DATE` y `HASH` empezaba justo en su línea divisoria, así que el
+  filete (1px, 2px al arrastrar) le comía el primer trazo a la letra —en la
+  captura se leía `ASH` en vez de `HASH`—. Ahora esas tres columnas dejan
+  `DIVIDER_ROOM` (6px) a su izquierda, quitándoselos al hueco de la derecha para
+  que el ancho útil no cambie, y las filas usan el mismo hueco para seguir
+  alineadas con la cabecera.
+  Comprobado con una captura real del historial y OCR de la franja de la
+  cabecera (`AUTHOR DATE HASH`) y con el test
+  `the_header_columns_keep_room_for_their_divider`.
+
+## [0.16.15] — 2026-11-29
+
+### Añadido
+
+- **Botón para mostrar u ocultar el panel de detalles del commit**, en la
+  esquina derecha de la barra (donde el diseño de referencia): un solo sitio y
+  el ícono cambia —`PanelRightClose` con el panel a la vista, `PanelRightOpen`
+  cuando está oculto—. Se guarda en `commitView.showInspector` y, sin panel, el
+  historial se queda con todo el ancho (desaparece también el divisor).
+
+### Corregido
+
+- **El menú contextual de un commit ya no empieza por la cabecera con el hash y
+  el asunto**: empieza directamente por las acciones (Checkout, Create Branch,
+  Create Tag…).
+
+## [0.16.14] — 2026-11-29
+
+### Corregido
+
+- **All Commits: los títulos `DATE` y `HASH` ya no salen tapados por la
+  izquierda.** El asa del divisor pintaba un fondo al pasar el ratón y las dos
+  columnas empiezan justo en la línea divisoria, así que el fondo se comía su
+  primera letra. Ahora el asa es solo la línea (1px, 2px y en `primary` al
+  arrastrar) y sigue teniendo 9px de zona para agarrarla.
+- **El terminal ya enseña el prompt.** `pty_probe.exe` lo dejó claro: el shell
+  escribe `ESC[6n` (pide la posición del cursor) y se quedaba esperando la
+  respuesta para siempre. La rejilla ahora contesta a las consultas del shell
+  (`ESC[6n` → `CPR`, `ESC[5n`, `ESC[c` → `DA`) y lo que responde se escribe en
+  el PTY, como hace cualquier emulador. Era la razón de que la pestaña Terminal
+  saliera en blanco.
+
+### Añadido
+
+- **También se puede ensanchar MESSAGE**: asa nueva `column-handle-message`
+  (entre `MESSAGE` y `AUTHOR`). La línea sigue al cursor, el mensaje se comprime
+  y `AUTHOR` crece (o al revés); como el mensaje es el hueco que queda, se
+  guarda el ancho de `AUTHOR`. Con esto las cuatro columnas —`MESSAGE`,
+  `AUTHOR`, `DATE` y `HASH`— se ajustan arrastrando sus bordes.
+
+## [0.16.13] — 2026-11-29
+
+### Añadido
+
+- **El inicio, en dos columnas como el diseño de referencia**: a la izquierda
+  los comandos (`Local repositories`, `Remote repositories`, `Add local
+  repository…`, `Clone remote repository…`, `Repository settings…`, `Clear
+  recent…`) y a la derecha la lista de repositorios con un buscador arriba que
+  filtra por nombre o por ruta (sin distinguir mayúsculas).
+- **Menú contextual de cada repositorio** (fase 1): `Open repository`,
+  `Repository settings…` y `Remove from list`.
+- **Rutas que ya no existen**: al entrar se comprueba cada ruta en segundo
+  plano; las que faltan se pintan apagadas, llevan la etiqueta `Missing` y su
+  menú deja `Open repository` y `Repository settings…` deshabilitados.
+- **Botones laterales del ratón para navegar**: el 4 vuelve a la vista anterior
+  y el 5 avanza, como en el navegador (`AppModel::{go_back, go_forward}`), con
+  historial de vistas (Local Changes ↔ Commits). Con Settings abierto, el botón
+  4 lo cierra y deja la vista que había. Cambiar de repositorio reinicia el
+  historial.
+- **La columna HASH del historial también se puede ensanchar** y se guarda en
+  `commitView.hashColumnWidth`.
+
+### Cambiado
+
+- **Arrastrar una línea divisoria del historial ahora la mueve con el ratón**:
+  la columna de la izquierda crece exactamente lo que la de la derecha encoge
+  (`ColumnDivider::{AuthorDate, DateHash}`). Arrastrar el borde izquierdo de
+  `DATE` hacia la izquierda comprime `AUTHOR` y `DATE` se va con el cursor; ya
+  no pasa que la línea se quede quieta (o se mueva al revés) mientras solo
+  cambiaba el ancho del mensaje.
+- **La fecha nunca se queda a medias**: al elegir el formato ISO la columna
+  `DATE` crece hasta lo que mide su texto y no se puede encoger por debajo de
+  él (`MIN_ISO_DATE_COLUMN`).
+- **Terminal**: el intérprete arranca en cuanto se abre la pestaña (antes
+  esperaba al primer frame medido) y `System` usa `%ComSpec%` de forma explícita
+  en Windows. Mientras el shell no ha escrito nada se dice qué se está esperando
+  en vez de dejar el panel en blanco.
+- **Settings → Appearance**: el tema va en una fila y los círculos de acento ya
+  no tienen las cuatro esquinas negras (venían del recorte rectangular de GPUI).
+
+### Eliminado
+
+- Del inicio: el panel de resumen del repositorio (README, estadísticas y
+  pestañas), la lista de workspaces y el bloque de la cuenta de GitHub. Los
+  workspaces siguen disponibles desde las pestañas y su menú; el README y su
+  intérprete de markdown (`markdown.rs`, `pulldown-cmark`) se van con el panel.
+
+## [0.16.12] — 2026-11-29
+
+### Añadido
+
+- **Volver con los botones laterales del ratón en Settings**: el botón 4
+  (`MouseButton::Navigate(Back)`) y el 5 (`Navigate(Forward)`) hacen lo mismo que
+  el botón "Back" —vuelven a lo que se estaba viendo—, como en el navegador.
+  Ambos van al mismo sitio porque Settings no guarda historial propio. El
+  backend de Windows ya traduce `WM_XBUTTONDOWN` (`XBUTTON1/2`) a esos eventos.
+
+## [0.16.11] — 2026-11-29
+
+### Cambiado
+
+- **Settings → Appearance: el tema en una sola fila**. `RadioGroup` gana un modo
+  `row(true)` (flex-row, cada opción mide lo suyo, hueco de medio control) y el
+  grupo Dark · Light · Follow system lo usa: queda alineado a la izquierda en una
+  línea en vez de tres filas a todo el ancho.
+- **Los círculos de la paleta de acento ya no tienen las cuatro esquinas
+  negras**: el recorte de GPUI es rectangular (no respeta el radio), así que las
+  dos mitades cuadradas asomaban por las esquinas del círculo. Ahora cada mitad
+  redondea solo su lado exterior (`rounded_l_full` / `rounded_r_full`) y el
+  círculo queda limpio sin recortar nada.
+
+## [0.16.10] — 2026-11-29
+
+### Corregido
+
+- **El "buscador" de la barra parecía un campo de texto pero no lo era**: era un
+  `div` con un placeholder que, al pulsarlo, abría el diálogo de búsqueda del
+  panel lateral. Se quita el campo falso junto con el chip de rama y el hash del
+  commit que tenía a su derecha.
+
+### Añadido
+
+- **Lupa en la barra**, junto a *Operation log* (`toolbar-search-button`): es la
+  entrada a la búsqueda de commits (el mismo `ShortcutAction::SearchCommits`, así
+  que el tooltip muestra su atajo).
+
+### Cambiado
+
+- La barra queda en **una sola fila a cualquier ancho** (antes, por debajo de
+  1040px, se partía en dos para meter el buscador y la rama). El cambio de rama
+  sigue disponible en el sidebar y en la paleta (`switch-branch`).
+
+## [0.16.9] — 2026-11-29
+
+### Corregido
+
+- **El arrastre de las columnas del historial mueve la línea divisoria**: las asas
+  de `AUTHOR` y `DATE` ahora están centradas en la línea que separa dos columnas y
+  se pintan por encima de ellas (antes pertenecían al borde derecho de una columna
+  y el contenedor de la siguiente tapaba media asa). Arrastrar la línea
+  `AUTHOR|DATE` hacia la izquierda comprime `AUTHOR` y lleva `DATE` hacia la
+  izquierda, no al revés; el mensaje flexible absorbe la diferencia.
+- El mínimo de `DATE` baja a 80px (era 90 y el ancho de diseño es 86: el primer
+  arrastre la *ensanchaba* en vez de dejar estrecharla).
+- Nuevo test de interfaz que simula el arrastre completo (botón abajo, movimiento,
+  soltar) y comprueba el sentido en las dos líneas.
+
+## [0.16.8] — 2026-11-29
+
+### Cambiado
+
+- **Cabecera de Settings más compacta**: el relleno vertical del bloque de "Back"
+  baja a 4px (antes 8, y 16 en el original), el título pasa a 17px con interlineado
+  1.25 y el botón "Back" usa el tamaño `sm`. La franja superior ocupa ~30px en vez
+  de ~46px, sin tocar el resto de la vista.
+
+## [0.16.7] — 2026-11-29
+
+### Cambiado
+
+- **El ejecutable pasa de 101 MB a 47 MB (-53%)**: `[profile.release]` usa ahora
+  `lto = "fat"`, `codegen-units = 1` y `panic = "abort"` (menos duplicación de
+  código genérico y sin tablas de desenrollado; los símbolos siguen yendo al
+  `.pdb`). Ver `size.md`.
+- **Gramáticas de tree-sitter recortadas a las que se usan**: se dejan de compilar
+  `kotlin`, `c-sharp`, `scala`, `swift`, `ruby`, `elixir`, `php` y `zig`
+  (~24 MB de tablas). Kotlin, C# y Swift ya usaban el reconocedor de línea de la
+  app; PHP y Ruby pasan a usarlo también (palabras clave, cadenas y llamadas) en
+  vez de tree-sitter, así que siguen coloreados. El resto de lenguajes no cambia.
+- Nota: con `panic = "abort"` un panic ya no se desenrolla; el hook de Mergeon
+  sigue escribiendo `crash.log` antes de terminar. Si se prefiere el
+  comportamiento anterior, basta quitar esa línea del perfil (~2 MB más).
+
+## [0.16.6] — 2026-11-29
+
+### Añadido
+
+- **Settings → General** (primera sección): elige el **intérprete de la pestaña Terminal** (`System default`, `PowerShell`, `Git Bash`, guardado en `settings.terminalShell`) y **de dónde sale git**: `System Git (from PATH)` —lo de siempre— o un **ejecutable propio** con su ruta y un botón **Browse…** (diálogo de archivos). Mergeon no incluye git: siempre ejecuta uno externo, y con la opción propia todos los comandos usan ese binario (`mergeon_gitcmd::set_git_program`).
+- La pestaña Terminal abre el intérprete elegido (PowerShell o Git Bash se buscan en sus rutas habituales) y, si el proceso muere sin escribir nada, lo dice en el panel en vez de quedarse en blanco.
+
+### Cambiado
+
+- Fuera el botón **Open Terminal** de la barra de herramientas (y su comando de la paleta): el terminal ahora vive en su pestaña.
+- Al cambiar de intérprete en Settings, la pestaña Terminal se vuelve a abrir con el nuevo.
+
+## [0.16.5] — 2026-11-29
+
+### Cambiado
+
+- **El formato de fecha `YYYY-MM-DD HH:MM:SS` pasa a `YYYY-MM-DD HH:MM`** (sin segundos) y la columna DATE se ensancha a 124px para que el texto entre **completo** con ese formato.
+- **La fecha de la cabecera del commit (panel derecho) usa el mismo formato que la columna DATE del historial**, así que el ajuste del menú se ve en los dos sitios.
+
+### Añadido
+
+- **Anchos de columna arrastrables** en el historial: el borde derecho de `AUTHOR` y `DATE` tiene un asa; al arrastrarla la columna se ensancha o se estrecha (con mínimos y tope) y el ancho se guarda en `commitView.dateColumnWidth` / `authorColumnWidth`.
+
+## [0.16.4] — 2026-11-29
+
+### Añadido
+
+- **Tema: seguir al sistema y paleta de acento.** `Settings → Appearance` ofrece ahora *Dark*, *Light* y *Follow system* (el oscuro se resuelve contra la apariencia de la ventana al aplicarlo) y una fila de 8 paletas de acento —Signal, GitHub, Dracula, Nord, Solarized, One Dark, Gruvbox y Tokyo Night— pintadas como círculos mitad color de marca mitad color de apoyo. Al elegir una se aplica en vivo a toda la app (familia `primary`, degradados suaves, anillo de foco e `info`) y se guarda en `settings.accentTheme`.
+- **AI fill en la caja de commit.** `Settings → AI` gana un campo **Prompt** (4 líneas) con instrucciones propias para el modelo. En la caja de commit, entre *Fixup* y *Commit*, el botón **AI fill** manda el `git diff --cached` y el prompt al modelo configurado (`/chat/completions` o `/responses`) y escribe el asunto (primera línea) y la descripción (el resto) en los campos de mensaje; el error del proveedor se avisa como cualquier otro fallo.
+
+### Cambiado
+
+- **"Show in Folder" del menú de la pestaña del repositorio entra en el directorio** del repositorio (antes lo dejaba seleccionado dentro de su carpeta padre): usa `AppModel::open_folder`.
+- **Cabecera de Settings más compacta**: el alto del bloque de "Back" se reduce a la mitad (16px → 8px de relleno vertical).
+
+## [0.16.3] — 2026-11-29
+
+### Cambiado
+
+- **Help / About ya no repite los atajos**: las combinaciones se ven y se editan en **Settings → Shortcuts** (refleja en vivo los atajos personalizados); la lista de Help / About era una copia de solo lectura. Se quitan también el diálogo «Keyboard shortcuts» y los datos de la chuleta (`SHORTCUT_SECTIONS`) que quedaban sin uso.
+- **Fuera la sección Settings → Accounts**: la gestión de cuentas de GitHub sigue disponible desde **Home → Manage accounts**, que ahora abre el diálogo de cuentas (`open_github_accounts_dialog`); la sección de Settings solo repetía ese mismo panel.
+
+## [0.16.2] — 2026-11-29
+
+### Añadido
+
+- **Pestaña Terminal (`crates/mergeon-terminal`)**: tercera fila del selector de vistas del repositorio. Abre un shell real en el directorio del repositorio (PTY: ConPTY en Windows, `openpty` en Unix) y lo pinta en la zona derecha: rejilla VT con parser `vte`, colores ANSI de 16/256 y RGB, pantalla alternativa, regiones de scroll, historial de 4000 líneas (`Shift+PgUp`/`Shift+PgDn`/`Shift+↑`/`Shift+↓`), selección de fuente monoespaciada del tema, cursor parpadeante, pegado con `Ctrl+Shift+V` (con marcas si el shell pide bracketed paste) y teclado completo (Ctrl+letra, Alt como meta, flechas en modo aplicación, F1–F12). El proceso se abre la primera vez que se entra en la pestaña y sigue vivo al cambiar de vista.
+- **Orden del selector de vistas**: ahora `All Commits`, `Local Changes`, `Terminal` (antes `Local Changes` iba primero).
+- **Formato de la columna DATE del historial**: clic derecho en la cabecera `DATE` para elegir entre el formato de la app (relativo y fecha corta) y `YYYY-MM-DD HH:MM:SS`, con marca en el activo. Se guarda en `settings.commitView.dateFormat` y la columna se ensancha cuando usa el formato ISO.
+
+## [0.16.1] — 2026-11-29
+
+### Añadido
+
+- **Settings → AI:** nueva sección (tercera de Settings, debajo de **Git**) con el proveedor de IA del que tirarán las funciones de IA: **Model URL** (la URL del modelo), **API type** (`Chat completions` u `OpenAI Responses`), **API key** (oculta, con botón de ojo para mostrarla) y **Model** (selector). Al completar URL y clave, la app pide sola `GET {base}/models` y llena el selector con los modelos que devuelve el proveedor (con `Refresh` para repetir la petición y el error del proveedor debajo si falla). La ruta se completa al pedir: se añade `/v1` cuando la URL no trae ya una versión y el endpoint pegado (`/chat/completions`, `/responses`, `/models`…) se recorta a la base. Los cuatro campos se guardan solos (`settings.ai`).
+
 ## [0.16.0] — 2026-11-27
 
 ### Añadido

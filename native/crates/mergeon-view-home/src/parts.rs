@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 
 use gpui_kit::base::Button as BaseButton;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconNamed, Sizable as _, Size};
+use gpui_kit::component::{Icon, IconNamed, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyEntity, App, BoxShadow, Div, ElementId, Entity, Global, InteractiveElement as _,
-    MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, Window, black, div, font,
-    px, relative,
+    MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, Window, black, div, px,
+    relative,
 };
 use mergeon_ui::dialog::{self, DialogId};
 use mergeon_ui::style::focus_ring_overlay;
@@ -97,17 +97,6 @@ pub(crate) fn plain_button(
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .when(focused, |this| this.child(focus_ring_overlay(radius, cx)))
-}
-
-/// Ancho de `n` caracteres `0` del texto de la interfaz (la unidad `ch` de
-/// CSS) a `font_size`.
-pub(crate) fn ch(n: f32, font_size: Pixels, window: &Window, cx: &App) -> Pixels {
-    let text_system = window.text_system();
-    let font_id = text_system.resolve_font(&font(cx.theme().font_family.clone()));
-    text_system
-        .ch_advance(font_id, font_size)
-        .unwrap_or(font_size * 0.6)
-        * n
 }
 
 /// Un `AppIcon` como hijo de un botón: la receta del botón lo pinta a 16px

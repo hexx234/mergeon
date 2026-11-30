@@ -430,21 +430,68 @@ fn clone_failure_verdict(
     }
 }
 
+/// Opciones de un clon (diálogo "Clone" del diseño de referencia).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloneOptions {
+    /// Rama a comprobar; `None` deja la cabecera remota por defecto.
+    pub branch: Option<String>,
+    /// Sin directorio de trabajo (`--bare`).
+    pub bare: bool,
+    /// Clonar también los submódulos (`--recurse-submodules`).
+    pub init_submodules: bool,
+    /// Traer toda la historia; si es `false`, se pide `--depth 1`.
+    pub full_history: bool,
+}
+
+impl Default for CloneOptions {
+    fn default() -> Self {
+        Self {
+            branch: None,
+            bare: false,
+            init_submodules: false,
+            full_history: true,
+        }
+    }
+}
+
 /// El cuerpo de la tarea de clone: nunca falla, todo error queda en el resultado.
 fn run_clone(
     repo_url: &str,
     target_path: &str,
     auth_token: Option<&str>,
     operation_id: &str,
+    options: &CloneOptions,
 ) -> CloneResult {
     // Sin directorio de trabajo: el destino todavía no existe. `--` separa
     // las rutas igual que hace simple-git con sus pathspecs.
     // `--progress`: el avance llega a la cola (y a la UI) aunque stderr no
     // sea una terminal; el runner lo quita del stderr del resultado.
+    let mut args: Vec<String> = vec!["clone".into(), "--progress".into()];
+    if options.bare {
+        args.push("--bare".into());
+    }
+    if options.init_submodules {
+        args.push("--recurse-submodules".into());
+    }
+    if !options.full_history {
+        args.push("--depth".into());
+        args.push("1".into());
+    }
+    if let Some(branch) = options
+        .branch
+        .as_deref()
+        .filter(|branch| !branch.trim().is_empty())
+    {
+        args.push("--branch".into());
+        args.push(branch.trim().to_string());
+    }
+    args.push("--".into());
+    args.push(repo_url.to_string());
+    args.push(target_path.to_string());
     let cloned: Result<String, GitError> = Git::without_cwd()
         .with_github_token(auth_token)
         .with_progress()
-        .raw(["clone", "--progress", "--", repo_url, target_path]);
+        .raw(args);
 
     match cloned {
         Ok(_) => {
@@ -552,6 +599,18 @@ impl GitApi {
         target_path: &str,
         auth_token: Option<&str>,
     ) -> CloneResult {
+        self.clone_with_options(repo_url, target_path, auth_token, &CloneOptions::default())
+    }
+
+    /// `git:clone` con opciones del diálogo (rama, `--bare`, submódulos e
+    /// historia completa).
+    pub fn clone_with_options(
+        &self,
+        repo_url: &str,
+        target_path: &str,
+        auth_token: Option<&str>,
+        options: &CloneOptions,
+    ) -> CloneResult {
         let normalized_target_path = js_trim(target_path).to_string();
         let normalized_repo_url = js_trim(repo_url).trim_end_matches('/').to_string();
 
@@ -578,9 +637,16 @@ impl GitApi {
             &json!([
                 normalized_repo_url,
                 normalized_target_path,
-                auth_token.map(|token| json!({ "token": token }))
+                auth_token.map(|token| json!({ "token": token })),
+                {
+                    "branch": options.branch,
+                    "bare": options.bare,
+                    "initSubmodules": options.init_submodules,
+                    "fullHistory": options.full_history
+                }
             ]),
         );
+        let clone_options = options.clone();
         let options = MutationOptions::new()
             .operation("clone")
             .operation_id(operation_id.clone())
@@ -598,6 +664,7 @@ impl GitApi {
                     &target_path,
                     auth_token.as_deref(),
                     &operation_id,
+                    &clone_options,
                 )
             }
         };

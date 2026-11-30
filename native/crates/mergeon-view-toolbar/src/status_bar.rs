@@ -131,6 +131,10 @@ fn last_remote_syncs<'a>(
 struct StatusLine {
     upstream: Option<String>,
     fetched: Option<String>,
+    /// Commits que faltan por traer / enviar y cambios sin commitear.
+    to_pull: u32,
+    to_push: u32,
+    changes: usize,
 }
 
 /// Barra de estado del repositorio activo. Sin repositorio no dibuja nada.
@@ -258,6 +262,9 @@ impl StatusBarView {
             upstream: branch_entry
                 .and_then(|entry| entry.upstream.clone())
                 .filter(|upstream| !upstream.is_empty()),
+            to_pull: branch_entry.map(|entry| entry.behind).unwrap_or(0),
+            to_push: branch_entry.map(|entry| entry.ahead).unwrap_or(0),
+            changes: repository.changes_count,
             fetched: self
                 .remote_synced_at(&repository.path)
                 .map(|at| fetched_ago_label(now_epoch_ms(), at)),
@@ -292,7 +299,14 @@ impl Render for StatusBarView {
         // Lo leído al avisar el modelo (o el reloj del "fetched ago"): pintar
         // no lee el modelo, que repintaría la ventana con cada aviso suyo.
         let line = self.shown.clone();
-        let Some(StatusLine { upstream, fetched }) = line else {
+        let Some(StatusLine {
+            upstream,
+            fetched,
+            to_pull,
+            to_push,
+            changes,
+        }) = line
+        else {
             return div().into_any_element();
         };
 
@@ -301,6 +315,7 @@ impl Render for StatusBarView {
             .id("status-bar")
             .test_support()
             .flex()
+            .flex_row()
             .flex_shrink_0()
             .items_center()
             .gap(px(12.))
@@ -366,6 +381,87 @@ impl Render for StatusBarView {
                         })),
                 )
             })
+            .child(
+                div()
+                    .id("status-to-pull")
+                    .test_support()
+                    .flex()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .h(px(20.))
+                    .whitespace_nowrap()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(4.))
+                    .tooltip(mergeon_ui::tooltip("Commits to pull"))
+                    .child(
+                        div().id("status-to-pull-icon").test_support().child(
+                            mergeon_ui::icon(Lucide::Download)
+                                .size(px(12.))
+                                .tone(IconTone::Muted),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id("status-to-pull-count")
+                            .test_support()
+                            .child(SharedString::from(format!("{to_pull} to pull"))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("status-to-push")
+                    .test_support()
+                    .flex()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .h(px(20.))
+                    .whitespace_nowrap()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(4.))
+                    .tooltip(mergeon_ui::tooltip("Commits to push"))
+                    .child(
+                        div().id("status-to-push-icon").test_support().child(
+                            mergeon_ui::icon(Lucide::Upload)
+                                .size(px(12.))
+                                .tone(IconTone::Muted),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id("status-to-push-count")
+                            .test_support()
+                            .child(SharedString::from(format!("{to_push} to push"))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("status-changes")
+                    .test_support()
+                    .flex()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .h(px(20.))
+                    .whitespace_nowrap()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(4.))
+                    .tooltip(mergeon_ui::tooltip("Changes waiting to be committed"))
+                    .child(
+                        div().id("status-changes-icon").test_support().child(
+                            mergeon_ui::icon(Lucide::FileDiff)
+                                .size(px(12.))
+                                .tone(IconTone::Muted),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id("status-changes-count")
+                            .test_support()
+                            .child(SharedString::from(format!("{changes} changes"))),
+                    ),
+            )
             .child(self.pull_request.clone())
             .child(div().flex_1())
             .when_some(self.history, |bar, history| {

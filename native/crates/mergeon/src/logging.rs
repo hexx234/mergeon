@@ -20,7 +20,7 @@ const ROTATED_LOG_FILE_NAME: &str = "mergeon.log.1";
 const CRASH_FILE_NAME: &str = "crash.log";
 
 /// Directorio de logs de la app: `<MERGEON_USER_DATA_DIR>/logs` o
-/// `<default_user_data_dir>/logs`.
+/// `<directorio de trabajo>/logs`.
 pub fn resolve_logs_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MERGEON_USER_DATA_DIR")
         && !dir.is_empty()

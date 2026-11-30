@@ -160,6 +160,35 @@ async fn first_open_does_not_select_a_stash_above_head(cx: &mut TestAppContext) 
     );
 }
 
+/// Con `commitView.showInspector` apagado no se pinta el divisor ni el panel:
+/// el historial se queda con todo el ancho.
+#[gpui_kit::test]
+async fn hides_the_details_panel_when_it_is_switched_off(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx);
+    let repo = TestRepo::new();
+    let (_repo_id, view) = open_view(&app, &repo, true, cx).await;
+
+    assert!(
+        app.exists(cx, "commit-resizer"),
+        "de entrada se ve el panel"
+    );
+
+    app.model
+        .update(cx, |model, cx| model.toggle_commit_inspector(cx).detach());
+    cx.run_until_parked();
+
+    assert!(!app.exists(cx, "commit-resizer"), "sin divisor");
+    let history = app.bounds(cx, "commit-view");
+    assert!(f32::from(history.size.width) > 0.);
+    view.read_with(cx, |view, _| assert!(!view.inspector_visible()));
+
+    // Y vuelve.
+    app.model
+        .update(cx, |model, cx| model.toggle_commit_inspector(cx).detach());
+    cx.run_until_parked();
+    assert!(app.exists(cx, "commit-resizer"));
+}
+
 #[gpui_kit::test]
 async fn loads_history_selects_the_current_branch_commit_and_checks_out_a_detached_commit(
     cx: &mut TestAppContext,

@@ -310,6 +310,10 @@ fn number_of(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64)
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 fn bool_or(value: Option<&Value>, default: bool) -> bool {
     value.map_or(default, js_truthy)
 }
@@ -333,6 +337,8 @@ pub enum Theme {
     Dark,
     #[default]
     Light,
+    /// Sigue la apariencia del sistema (`theme: "system"`).
+    System,
 }
 
 impl Theme {
@@ -340,7 +346,169 @@ impl Theme {
         match self {
             Self::Dark => "dark",
             Self::Light => "light",
+            Self::System => "system",
         }
+    }
+
+    /// Lectura tolerante: lo que no sea `dark` ni `system` es claro.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "dark" => Self::Dark,
+            "system" => Self::System,
+            _ => Self::Light,
+        }
+    }
+}
+
+/// Intérprete de la pestaña Terminal (`settings.terminalShell`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalShell {
+    /// El shell del sistema (`%COMSPEC%` en Windows, `$SHELL` en Unix).
+    #[default]
+    System,
+    /// PowerShell (`powershell.exe`, o `pwsh`).
+    PowerShell,
+    /// Git Bash (`bash.exe` de Git for Windows, `/bin/bash` en Unix).
+    GitBash,
+}
+
+impl TerminalShell {
+    pub const ALL: [TerminalShell; 3] = [
+        TerminalShell::System,
+        TerminalShell::PowerShell,
+        TerminalShell::GitBash,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::PowerShell => "powershell",
+            Self::GitBash => "git-bash",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|shell| shell.as_str() == value)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System default",
+            Self::PowerShell => "PowerShell",
+            Self::GitBash => "Git Bash",
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// De dónde sale el `git` que ejecuta la app (`settings.gitImplementation`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitImplementation {
+    /// El `git` del `PATH` del sistema (la app no trae git propio).
+    #[default]
+    System,
+    /// Un ejecutable elegido por el usuario (`settings.gitPath`).
+    Custom,
+}
+
+impl GitImplementation {
+    pub const ALL: [GitImplementation; 2] = [GitImplementation::System, GitImplementation::Custom];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|implementation| implementation.as_str() == value)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System Git (from PATH)",
+            Self::Custom => "Custom Git executable",
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Paleta de acento (`settings.accentTheme`): el color primario y su secundario.
+///
+/// Los valores por defecto de la app son el naranja de Señal; el resto son
+/// paletas conocidas de otros temas (su color de marca y su color de apoyo).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeAccent {
+    /// El naranja señal de siempre.
+    #[default]
+    Signal,
+    GitHub,
+    Dracula,
+    Nord,
+    Solarized,
+    OneDark,
+    Gruvbox,
+    TokyoNight,
+}
+
+impl ThemeAccent {
+    pub const ALL: [ThemeAccent; 8] = [
+        ThemeAccent::Signal,
+        ThemeAccent::GitHub,
+        ThemeAccent::Dracula,
+        ThemeAccent::Nord,
+        ThemeAccent::Solarized,
+        ThemeAccent::OneDark,
+        ThemeAccent::Gruvbox,
+        ThemeAccent::TokyoNight,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Signal => "signal",
+            Self::GitHub => "github",
+            Self::Dracula => "dracula",
+            Self::Nord => "nord",
+            Self::Solarized => "solarized",
+            Self::OneDark => "one-dark",
+            Self::Gruvbox => "gruvbox",
+            Self::TokyoNight => "tokyo-night",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|accent| accent.as_str() == value)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Signal => "Signal",
+            Self::GitHub => "GitHub",
+            Self::Dracula => "Dracula",
+            Self::Nord => "Nord",
+            Self::Solarized => "Solarized",
+            Self::OneDark => "One Dark",
+            Self::Gruvbox => "Gruvbox",
+            Self::TokyoNight => "Tokyo Night",
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -416,8 +584,40 @@ impl SidebarSections {
     }
 }
 
+/// Formato de la columna DATE del historial (`commitView.dateFormat`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommitDateFormat {
+    /// El de la app: relativo («24 min ago») y fecha corta («10 nov»).
+    #[default]
+    Default,
+    /// `YYYY-MM-DD HH:MM:SS` en todas las filas.
+    Iso,
+}
+
+impl CommitDateFormat {
+    pub fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Iso => "iso",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "default" => Some(Self::Default),
+            "iso" => Some(Self::Iso),
+            _ => None,
+        }
+    }
+}
+
 /// Preferencias de la vista de commits y de diffs (`settings.commitView`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitViewSettings {
     /// Ancho del panel de historial. `None` = el de diseño.
@@ -429,17 +629,58 @@ pub struct CommitViewSettings {
     /// Cómo se prefiere leer un diff. Es del usuario, no de cada sesión.
     pub diff_view_mode: DiffViewMode,
     pub ignore_whitespace: bool,
+    /// Formato de la columna DATE del historial (se omite si es el de la app).
+    #[serde(default, skip_serializing_if = "CommitDateFormat::is_default")]
+    pub date_format: CommitDateFormat,
+    /// Anchos elegidos a mano para las columnas DATE y AUTHOR del historial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_column_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_column_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash_column_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_column_width: Option<f64>,
+    /// Si se enseña el panel de detalles del commit a la derecha del historial
+    /// (`commitView.showInspector`; sí por defecto).
+    #[serde(skip_serializing_if = "is_true")]
+    pub show_inspector: bool,
     /// Claves que este tipo no conoce; se conservan.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
+impl Default for CommitViewSettings {
+    fn default() -> Self {
+        Self {
+            history_width: None,
+            file_list_width: None,
+            diff_view_mode: DiffViewMode::default(),
+            ignore_whitespace: false,
+            date_format: CommitDateFormat::default(),
+            date_column_width: None,
+            author_column_width: None,
+            hash_column_width: None,
+            message_column_width: None,
+            // El panel de detalles del commit se ve de entrada.
+            show_inspector: true,
+            extra: Map::new(),
+        }
+    }
+}
+
 impl CommitViewSettings {
-    const KNOWN: [&'static str; 4] = [
+    const KNOWN: [&'static str; 10] = [
         "historyWidth",
         "fileListWidth",
         "diffViewMode",
         "ignoreWhitespace",
+        "dateFormat",
+        "dateColumnWidth",
+        "authorColumnWidth",
+        "hashColumnWidth",
+        "messageColumnWidth",
+        "showInspector",
     ];
 
     /// Lectura tolerante: lo que falte o tenga otro tipo toma su default.
@@ -453,6 +694,19 @@ impl CommitViewSettings {
                 _ => DiffViewMode::Unified,
             },
             ignore_whitespace: bool_or(prop(value, "ignoreWhitespace"), false),
+            date_format: prop(value, "dateFormat")
+                .and_then(Value::as_str)
+                .and_then(CommitDateFormat::parse)
+                .unwrap_or_default(),
+            date_column_width: number_of(prop(value, "dateColumnWidth"))
+                .filter(|width| *width > 0.0),
+            author_column_width: number_of(prop(value, "authorColumnWidth"))
+                .filter(|width| *width > 0.0),
+            hash_column_width: number_of(prop(value, "hashColumnWidth"))
+                .filter(|width| *width > 0.0),
+            message_column_width: number_of(prop(value, "messageColumnWidth"))
+                .filter(|width| *width > 0.0),
+            show_inspector: bool_or(prop(value, "showInspector"), true),
             extra: take_extra(value, &Self::KNOWN),
         }
     }
@@ -547,6 +801,116 @@ impl ExternalEditorSettings {
             },
             custom_command,
             custom_args,
+        }
+    }
+}
+
+/// Clave de [`AiSettings`] dentro de `settings`.
+pub const AI_KEY: &str = "ai";
+
+/// Tipo de API del proveedor de IA (`settings.ai.apiType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiApiType {
+    /// `POST {base}/chat/completions` (OpenAI Chat Completions y compatibles).
+    #[default]
+    Chat,
+    /// `POST {base}/responses` (OpenAI Responses API).
+    Responses,
+}
+
+impl AiApiType {
+    pub const ALL: [AiApiType; 2] = [AiApiType::Chat, AiApiType::Responses];
+
+    /// El valor guardado en `settings.ai.apiType`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Responses => "responses",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "chat" => Some(Self::Chat),
+            "responses" => Some(Self::Responses),
+            _ => None,
+        }
+    }
+
+    /// La etiqueta del selector en Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chat => "Chat completions",
+            Self::Responses => "OpenAI Responses",
+        }
+    }
+}
+
+/// Proveedor de IA (`settings.ai`): URL, tipo de API, clave y modelo.
+///
+/// `base_url` se guarda tal como lo escribe el usuario; quien hace la petición
+/// lo normaliza con `mergeon_app::ai::normalize_base_url` (añade `/v1` y
+/// recorta el endpoint si se pegó completo).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSettings {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base_url: String,
+    #[serde(default)]
+    pub api_type: AiApiType,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub api_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    /// Instrucciones para las funciones de IA (por ejemplo, "AI fill" del
+    /// commit). Vacío = las de la app.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prompt: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl AiSettings {
+    const KEYS: [&'static str; 5] = ["baseUrl", "apiType", "apiKey", "model", "prompt"];
+
+    pub fn is_default(&self) -> bool {
+        self.base_url.trim().is_empty()
+            && self.api_key.trim().is_empty()
+            && self.model.trim().is_empty()
+            && self.prompt.trim().is_empty()
+            && self.api_type == AiApiType::default()
+            && self.extra.is_empty()
+    }
+
+    /// Con URL y clave ya se puede listar modelos.
+    pub fn is_configured(&self) -> bool {
+        !self.base_url.trim().is_empty() && !self.api_key.trim().is_empty()
+    }
+
+    /// Lectura tolerante de `settings.ai`.
+    pub fn from_value(value: &Value) -> Self {
+        let text = |key: &str| {
+            prop(Some(value), key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string()
+        };
+        Self {
+            base_url: text("baseUrl"),
+            api_type: prop(Some(value), "apiType")
+                .and_then(Value::as_str)
+                .and_then(AiApiType::parse)
+                .unwrap_or_default(),
+            api_key: text("apiKey"),
+            model: text("model"),
+            // El prompt se guarda tal cual: los saltos de línea son suyos.
+            prompt: prop(Some(value), "prompt")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            extra: take_extra(Some(value), &Self::KEYS),
         }
     }
 }
@@ -736,6 +1100,18 @@ impl ActionDefaults {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
+    /// Intérprete de la pestaña Terminal.
+    #[serde(default, skip_serializing_if = "TerminalShell::is_default")]
+    pub terminal_shell: TerminalShell,
+    /// De dónde sale el `git` de la app.
+    #[serde(default, skip_serializing_if = "GitImplementation::is_default")]
+    pub git_implementation: GitImplementation,
+    /// Ruta del ejecutable de git cuando `gitImplementation` es `custom`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub git_path: String,
+    /// Paleta de acento (se omite si es la de la app).
+    #[serde(default, skip_serializing_if = "ThemeAccent::is_default")]
+    pub accent_theme: ThemeAccent,
     pub auto_fetch: bool,
     /// No está en los defaults de `store.js`: lo guarda el diálogo de
     /// preferencias. Ver [`Settings::effective_auto_fetch_interval_minutes`].
@@ -753,6 +1129,9 @@ pub struct Settings {
     /// Editor externo. No está en los defaults: sin la clave vale `auto`.
     #[serde(skip_serializing_if = "ExternalEditorSettings::is_default")]
     pub external_editor: ExternalEditorSettings,
+    /// Proveedor de IA (Settings > AI). No está en los defaults.
+    #[serde(default, skip_serializing_if = "AiSettings::is_default")]
+    pub ai: AiSettings,
     /// Ejecutar Fetch / Pull / Push sin diálogo de confirmación cuando existen
     /// valores seguros por defecto.
     #[serde(skip_serializing_if = "is_false")]
@@ -775,6 +1154,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::Light,
+            terminal_shell: TerminalShell::default(),
+            git_implementation: GitImplementation::default(),
+            git_path: String::new(),
+            accent_theme: ThemeAccent::default(),
             auto_fetch: true,
             auto_fetch_interval_minutes: None,
             max_recent_repos: DEFAULT_MAX_RECENT_REPOS,
@@ -782,6 +1165,7 @@ impl Default for Settings {
             sidebar_sections: SidebarSections::default(),
             commit_view: CommitViewSettings::default(),
             external_editor: ExternalEditorSettings::default(),
+            ai: AiSettings::default(),
             skip_action_dialogs: false,
             action_dialogs: ActionDialogs::default(),
             action_defaults: ActionDefaults::default(),
@@ -792,8 +1176,12 @@ impl Default for Settings {
 }
 
 impl Settings {
-    const KNOWN: [&'static str; 12] = [
+    const KNOWN: [&'static str; 17] = [
         "theme",
+        "accentTheme",
+        "terminalShell",
+        "gitImplementation",
+        "gitPath",
         "autoFetch",
         "autoFetchIntervalMinutes",
         "maxRecentRepos",
@@ -801,6 +1189,7 @@ impl Settings {
         "sidebarSections",
         "commitView",
         EXTERNAL_EDITOR_KEY,
+        AI_KEY,
         SKIP_ACTION_DIALOGS_KEY,
         ACTION_DIALOGS_KEY,
         ACTION_DEFAULTS_KEY,
@@ -826,9 +1215,26 @@ impl Settings {
             theme: match prop(value, "theme") {
                 // Sin ajuste guardado (instalación nueva): el tema claro de Señal.
                 None => Theme::Light,
-                Some(Value::String(theme)) if theme == "dark" => Theme::Dark,
+                Some(Value::String(theme)) => Theme::parse(theme),
                 Some(_) => Theme::Light,
             },
+            terminal_shell: prop(value, "terminalShell")
+                .and_then(Value::as_str)
+                .and_then(TerminalShell::parse)
+                .unwrap_or_default(),
+            git_implementation: prop(value, "gitImplementation")
+                .and_then(Value::as_str)
+                .and_then(GitImplementation::parse)
+                .unwrap_or_default(),
+            git_path: prop(value, "gitPath")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string(),
+            accent_theme: prop(value, "accentTheme")
+                .and_then(Value::as_str)
+                .and_then(ThemeAccent::parse)
+                .unwrap_or_default(),
             auto_fetch: prop(value, "autoFetch") != Some(&Value::Bool(false)),
             auto_fetch_interval_minutes: number_of(prop(value, "autoFetchIntervalMinutes")),
             max_recent_repos: match number_of(prop(value, "maxRecentRepos")) {
@@ -844,6 +1250,9 @@ impl Settings {
                 .unwrap_or_default(),
             external_editor: prop(value, EXTERNAL_EDITOR_KEY)
                 .map(ExternalEditorSettings::from_value)
+                .unwrap_or_default(),
+            ai: prop(value, AI_KEY)
+                .map(AiSettings::from_value)
                 .unwrap_or_default(),
             skip_action_dialogs,
             action_dialogs,
@@ -1136,6 +1545,65 @@ mod tests {
         let again: Settings = serde_json::from_value(json).unwrap();
         assert_eq!(again.theme, Theme::Light);
         assert_eq!(again.extra, settings.extra);
+    }
+
+    #[test]
+    fn theme_and_accent_parse_leniently() {
+        assert_eq!(Settings::from_value(&json!({})).theme, Theme::Light);
+        assert_eq!(
+            Settings::from_value(&json!({ "theme": "system" })).theme,
+            Theme::System
+        );
+        assert_eq!(
+            Settings::from_value(&json!({ "theme": "dark" })).theme,
+            Theme::Dark
+        );
+        assert_eq!(
+            Settings::from_value(&json!({ "theme": "dark" }))
+                .theme
+                .as_str(),
+            "dark"
+        );
+        // El acento por defecto no se escribe en el JSON.
+        let settings = Settings::from_value(&json!({}));
+        assert_eq!(settings.accent_theme, ThemeAccent::Signal);
+        let value = serde_json::to_value(&settings).unwrap();
+        assert!(value.get("accentTheme").is_none());
+        assert_eq!(
+            Settings::from_value(&json!({ "accentTheme": "dracula" })).accent_theme,
+            ThemeAccent::Dracula
+        );
+        assert_eq!(
+            Settings::from_value(&json!({ "accentTheme": "nope" })).accent_theme,
+            ThemeAccent::Signal
+        );
+        assert_eq!(ThemeAccent::ALL.len(), 8);
+        for accent in ThemeAccent::ALL {
+            assert_eq!(ThemeAccent::parse(accent.as_str()), Some(accent));
+        }
+    }
+
+    #[test]
+    fn commit_view_date_format_defaults_and_parses() {
+        assert_eq!(
+            CommitViewSettings::from_value(&json!({})).date_format,
+            CommitDateFormat::Default
+        );
+        assert_eq!(
+            CommitViewSettings::from_value(&json!({ "dateFormat": "iso" })).date_format,
+            CommitDateFormat::Iso
+        );
+        assert_eq!(
+            CommitViewSettings::from_value(&json!({ "dateFormat": "ISO" })).date_format,
+            CommitDateFormat::Default
+        );
+        let settings = Settings::from_value(&json!({
+            "commitView": { "dateFormat": "iso" }
+        }));
+        assert_eq!(settings.commit_view.date_format, CommitDateFormat::Iso);
+        // Se conserva al volver a serializar.
+        let value = serde_json::to_value(&settings).unwrap();
+        assert_eq!(value["commitView"]["dateFormat"], "iso");
     }
 
     #[test]

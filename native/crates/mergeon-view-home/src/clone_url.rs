@@ -22,13 +22,13 @@ use gpui_kit::{
 };
 use mergeon_app::AppModel;
 use mergeon_app::clone_url::{
-    CloneDestinationError, is_github_url, parse_clone_url, repository_name_from_url,
-    validate_folder_name,
+    CloneDestinationError, parse_clone_url, repository_name_from_url, validate_folder_name,
 };
 use mergeon_app::local_paths::{clean_typed_path, expand_home};
+use mergeon_backend::CloneOptions;
 use mergeon_gitcmd::credentials::redact_url_credentials;
 use mergeon_ui::dialog::{self, AppDialog, DialogId, DialogWidth};
-use mergeon_ui::{ActivePaletteExt as _, InputEvent, InputState, MergeonStyled as _};
+use mergeon_ui::{ActivePaletteExt as _, InputEvent, InputState, MergeonStyled as _, RadioOption};
 
 use crate::parts::{HomeDialogs, card_section, field_label};
 use crate::util::join_local_path;
@@ -42,6 +42,11 @@ pub struct CloneFromUrlDialog {
     pub(crate) url: Entity<InputState>,
     pub(crate) folder: Entity<InputState>,
     pub(crate) name: Entity<InputState>,
+    pub(crate) branch: Entity<InputState>,
+    /// Tipo de repositorio y opciones del clon.
+    pub(crate) bare: bool,
+    pub(crate) init_submodules: bool,
+    pub(crate) full_history: bool,
     /// El nombre se escribió a mano: la URL ya no lo cambia.
     name_edited: bool,
     /// El cambio del nombre lo hace la propia vista (no el usuario).
@@ -69,6 +74,7 @@ impl CloneFromUrlDialog {
                 .default_value(default_folder)
         });
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("repository"));
+        let branch = cx.new(|cx| InputState::new(window, cx).placeholder("(default: remote HEAD)"));
 
         let subscriptions = vec![
             cx.subscribe_in(
@@ -87,6 +93,18 @@ impl CloneFromUrlDialog {
                     InputEvent::PressEnter { .. } => this.submit(window, cx),
                     InputEvent::Change if this.folder_error.is_some() => {
                         this.folder_error = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &branch,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.submit(window, cx),
+                    InputEvent::Change => {
+                        this.clone_error = None;
                         cx.notify();
                     }
                     _ => {}
@@ -116,6 +134,10 @@ impl CloneFromUrlDialog {
             url,
             folder,
             name,
+            branch,
+            bare: false,
+            init_submodules: false,
+            full_history: true,
             name_edited: false,
             syncing_name: false,
             url_error: None,
@@ -200,6 +222,7 @@ impl CloneFromUrlDialog {
         let url = parse_clone_url(&self.url.read(cx).value(), windows);
         let name = validate_folder_name(&self.name.read(cx).value(), windows).map(str::to_string);
         let folder = clean_typed_path(&self.folder.read(cx).value()).to_string();
+        let branch = self.branch.read(cx).value().trim().to_string();
 
         self.url_error = url.as_ref().err().map(|error| error.message().into());
         self.name_error = name.as_ref().err().map(|error| error.message().into());
@@ -218,6 +241,10 @@ impl CloneFromUrlDialog {
         cx.notify();
 
         let model = self.model.clone();
+        let branch = branch.clone();
+        let bare = self.bare;
+        let init_submodules = self.init_submodules;
+        let full_history = self.full_history;
         let check = model.update(cx, |model, cx| model.check_clone_destination(&target, cx));
         cx.spawn_in(window, async move |this, cx| {
             if let Err(error) = check.await {
@@ -237,9 +264,15 @@ impl CloneFromUrlDialog {
 
             // El token de la cuenta de GitHub solo viaja a github.com
             // (`auth_config`): con otra URL no se usa.
+            let options = CloneOptions {
+                branch: branch.trim().to_string().into(),
+                bare,
+                init_submodules,
+                full_history,
+            };
             let cloning = model.update(cx, |model, cx| {
                 let token = model.git_auth_token();
-                model.clone_repository(&url, &target, token, cx)
+                model.clone_repository_with_options(&url, &target, token, options, cx)
             });
             let result = cloning.await;
             let cloned = result
@@ -250,7 +283,7 @@ impl CloneFromUrlDialog {
             if let Some(path) = &cloned {
                 model
                     .update(cx, |model, cx| {
-                        model.handle_repository_cloned_from(path, is_github_url(&url), cx)
+                        model.handle_repository_cloned_from(path, false, cx)
                     })
                     .detach();
             }
@@ -383,6 +416,21 @@ impl Render for CloneFromUrlDialog {
                         self.name_error.clone(),
                         cx,
                     ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(rems(0.25))
+                            .mt_1()
+                            .child(field_label("Branch", cx))
+                            .child(mergeon_ui::input(&self.branch).disabled(is_cloning))
+                            .child(
+                                div()
+                                    .tw_text_xs()
+                                    .text_color(palette.muted_foreground)
+                                    .child("Leave empty to use the remote HEAD."),
+                            ),
+                    )
                     .when_some(destination, |this, destination| {
                         this.child(
                             div()
@@ -394,6 +442,54 @@ impl Render for CloneFromUrlDialog {
                                 .child(SharedString::from(format!("Clones into {destination}"))),
                         )
                     }),
+            )
+            .child(
+                card_section(cx)
+                    .flex()
+                    .flex_col()
+                    .gap(rems(0.375))
+                    .child(field_label("Repository type", cx))
+                    .child(
+                        mergeon_ui::radio_group("clone-url-repository-type")
+                            .row(true)
+                            .option(RadioOption::new("personal", "Personal repository"))
+                            .option(RadioOption::new(
+                                "bare",
+                                "Public repository, no working directory (--bare)",
+                            ))
+                            .selected(if self.bare { "bare" } else { "personal" })
+                            .disabled(is_cloning)
+                            .on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                                this.bare = value.as_ref() == "bare";
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_6()
+                            .child(
+                                mergeon_ui::checkbox("clone-url-submodules")
+                                    .label("Initialize all submodules")
+                                    .checked(self.init_submodules)
+                                    .disabled(is_cloning)
+                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.init_submodules = *checked;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                mergeon_ui::checkbox("clone-url-full-history")
+                                    .label("Download full history")
+                                    .checked(self.full_history)
+                                    .disabled(is_cloning)
+                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.full_history = *checked;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
             )
             .children(field_error(
                 "clone-url-clone-error",

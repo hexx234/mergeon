@@ -796,7 +796,7 @@ De aspecto y comportamiento:
 - El coloreado es de tree-sitter, no de highlight.js: los grupos de color son
   los mismos, pero algún token puede caer en otro grupo (sobre todo fuera de
   JS/TS, CSS, JSON, YAML, Markdown y HTML, que son los que se ajustaron contra
-  las capturas). Kotlin, Swift, C#, ini/toml y Dockerfile usan un reconocedor de
+  las capturas). Kotlin, Swift, C#, PHP, Ruby, ini/toml y Dockerfile usan un reconocedor de
   línea propio (gpui-kit 0.7 no trae consultas de resaltado para ellos).
 - La primera línea que se colorea de cada lenguaje compila sus consultas de
   tree-sitter (entre 1 y 100 ms según el lenguaje, una vez por proceso).

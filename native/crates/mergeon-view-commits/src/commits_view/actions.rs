@@ -105,12 +105,16 @@ pub fn commit_menu(
         vec![
             CommitMenuEntry {
                 disabled: is_current,
-                ..entry(CommitCommand::Checkout, "Checkout", Lucide::GitBranch)
+                ..entry(
+                    CommitCommand::Checkout,
+                    "Checkout",
+                    Lucide::GitCommitVertical,
+                )
             },
             entry(
                 CommitCommand::CreateBranch,
                 "Create Branch",
-                Lucide::GitCommitVertical,
+                Lucide::GitBranchPlus,
             ),
             entry(CommitCommand::CreateTag, "Create Tag…", Lucide::Tag),
         ],
@@ -229,7 +233,8 @@ pub(super) fn menu_items(
         return batch_menu_items(view, count);
     }
 
-    let mut items = vec![MenuItem::header(commit_menu_header(commit))];
+    // Sin cabecera: el menú empieza por las acciones.
+    let mut items: Vec<MenuItem> = Vec::new();
     for (index, group) in commit_menu(commit, &current_branch, on_github)
         .into_iter()
         .enumerate()
@@ -353,29 +358,6 @@ pub fn batch_menu_access_key(command: BatchCommand) -> Option<&'static str> {
         BatchCommand::CherryPick => Some("C"),
         BatchCommand::Revert => Some("R"),
         _ => None,
-    }
-}
-
-/// Cabecera del menú de un commit: hash corto y asunto recortado
-/// (`c4e1a07 · fix(cart): …`; el menú la pasa a mayúsculas).
-pub fn commit_menu_header(commit: &CommitRow) -> String {
-    const MAX_SUBJECT: usize = 32;
-    let hash: String = if commit.hash.is_empty() {
-        commit.full_hash.chars().take(7).collect()
-    } else {
-        commit.hash.clone()
-    };
-    let subject = commit.message.lines().next().unwrap_or_default().trim();
-    let subject = if subject.chars().count() > MAX_SUBJECT {
-        let head: String = subject.chars().take(MAX_SUBJECT - 1).collect();
-        format!("{}…", head.trim_end())
-    } else {
-        subject.to_string()
-    };
-    if subject.is_empty() {
-        hash
-    } else {
-        format!("{hash} · {subject}")
     }
 }
 
@@ -2010,16 +1992,16 @@ mod tests {
     }
 
     #[test]
-    fn heads_the_menu_with_the_short_hash_and_a_trimmed_subject() {
-        let mut row = commit("", "1111111111111111");
-        row.message = "fix(cart): round totals half-even before showing them".to_string();
+    fn checkout_and_create_branch_use_their_matching_icons() {
+        let menu = commit_menu(&commit("feature", "1111111111111111"), "main", false);
         assert_eq!(
-            commit_menu_header(&row),
-            "2222222 · fix(cart): round totals half-ev…"
+            entry(&menu, CommitCommand::Checkout).icon,
+            Lucide::GitCommitVertical
         );
-
-        row.message = "fix(cart)".to_string();
-        assert_eq!(commit_menu_header(&row), "2222222 · fix(cart)");
+        assert_eq!(
+            entry(&menu, CommitCommand::CreateBranch).icon,
+            Lucide::GitBranchPlus
+        );
     }
 
     #[test]

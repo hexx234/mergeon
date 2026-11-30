@@ -327,6 +327,61 @@ async fn pushing_without_a_remote_asks_for_its_url_and_retries(cx: &mut TestAppC
     assert!(app.host.toasts().is_empty());
 }
 
+/// Los botones laterales del ratón (4 y 5) van y vuelven entre las vistas del
+/// repositorio con un historial de navegación, como en el navegador.
+/// Abrir un repositorio desde la lista reciente termina en All Commits,
+/// aunque la vista activa anterior fuera Local Changes o Terminal.
+#[gpui_kit::test]
+async fn opening_a_repository_lands_on_all_commits(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx);
+    let repo = TestRepo::new();
+    let _repo_id = app.open(&repo, cx).await;
+
+    app.model.update(cx, |model, cx| {
+        model.handle_change_view(WorkspaceSection::Changes, cx);
+        assert_eq!(model.active_view(), WorkspaceSection::Changes);
+        model
+            .handle_open_repository(&repo.path_string(), cx)
+            .detach();
+    });
+    app.wait_for(cx, "the repository to open in All Commits", |model| {
+        model.active_view() == WorkspaceSection::Commits
+    });
+}
+
+#[gpui_kit::test]
+async fn going_back_and_forward_between_views_keeps_a_history(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx);
+    let repo = TestRepo::new();
+    let _repo_id = app.open(&repo, cx).await;
+
+    app.model.update(cx, |model, cx| {
+        assert_eq!(model.active_view(), WorkspaceSection::Commits);
+        assert!(!model.can_go_back(), "al entrar no hay a dónde volver");
+        assert!(!model.go_back(cx));
+
+        model.handle_change_view(WorkspaceSection::Changes, cx);
+        assert_eq!(model.active_view(), WorkspaceSection::Changes);
+        assert!(model.can_go_back());
+        assert!(!model.can_go_forward());
+
+        // Botón 4: vuelve al historial de commits.
+        assert!(model.go_back(cx));
+        assert_eq!(model.active_view(), WorkspaceSection::Commits);
+        assert!(model.can_go_forward());
+
+        // Botón 5: avanza otra vez a Local Changes.
+        assert!(model.go_forward(cx));
+        assert_eq!(model.active_view(), WorkspaceSection::Changes);
+        assert!(!model.go_forward(cx), "ya no hay más por delante");
+
+        // Elegir una vista nueva descarta lo que quedaba por delante.
+        assert!(model.go_back(cx));
+        model.handle_change_view(WorkspaceSection::Changes, cx);
+        assert!(!model.can_go_forward());
+    });
+}
+
 #[gpui_kit::test]
 async fn navigation_between_home_repositories_and_settings(cx: &mut TestAppContext) {
     let app = TestApp::new(cx);

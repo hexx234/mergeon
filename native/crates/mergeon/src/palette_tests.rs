@@ -1220,7 +1220,9 @@ async fn the_branch_button_opens_the_branch_picker(cx: &mut TestAppContext) {
     let dir = repository("branch-picker");
     harness.open(&dir, cx).await;
 
-    harness.in_window(cx, |window, cx| window.click("toolbar-branch-button", cx));
+    harness.in_window(cx, |window, cx| {
+        window.click("palette-command:switch-branch", cx)
+    });
     assert!(harness.palette(cx).is_some(), "se abrió la paleta");
     let palette = harness.palette(cx).unwrap();
     wait_until(cx, "resultados", |cx| {

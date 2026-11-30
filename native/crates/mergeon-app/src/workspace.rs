@@ -16,8 +16,8 @@ use std::time::Duration;
 use gpui_kit::{Context, Task};
 use mergeon_model::workspace_tabs::{
     CHANGES_TAB, FileOpener, FileTabDescriptor, HOME_TAB, RepositoryWorkspace, Scroll,
-    TabReplacement, WorkspaceSection, adjacent_file_tab, close_file_tab, is_fixed_tab,
-    move_file_tab, open_preview_file_tab, pin_file_tab,
+    TERMINAL_TAB, TabReplacement, WorkspaceSection, adjacent_file_tab, close_file_tab,
+    is_fixed_tab, move_file_tab, open_preview_file_tab, pin_file_tab,
 };
 
 use crate::{AppEvent, AppModel};
@@ -188,6 +188,11 @@ impl AppModel {
         {
             // `@change-view="activeView = $event"`
             self.shell.active_view = section;
+            // Activar la pestaña de Local Changes también es navegar: queda en
+            // el historial para poder volver al historial de commits.
+            if section == crate::model_types::workspace_tabs::WorkspaceSection::Changes {
+                self.record_view_history(section);
+            }
             cx.notify();
         }
     }
@@ -388,10 +393,14 @@ impl AppModel {
         cx: &mut Context<Self>,
     ) -> String {
         let workspace = self.repository_workspace(path);
-        let ids: Vec<String> = [HOME_TAB.to_string(), CHANGES_TAB.to_string()]
-            .into_iter()
-            .chain(workspace.tabs.iter().map(|tab| tab.id.clone()))
-            .collect();
+        let ids: Vec<String> = [
+            HOME_TAB.to_string(),
+            CHANGES_TAB.to_string(),
+            TERMINAL_TAB.to_string(),
+        ]
+        .into_iter()
+        .chain(workspace.tabs.iter().map(|tab| tab.id.clone()))
+        .collect();
         let count = ids.len();
         let current = ids.iter().position(|id| *id == workspace.active_tab);
 

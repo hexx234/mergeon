@@ -38,7 +38,7 @@ use crate::mutation::{
 pub(crate) use mutations::push_config;
 
 pub use handlers::{
-    AddToIgnoreCode, AddToIgnoreResult, CloneCode, CloneResult, HandlerOperation,
+    AddToIgnoreCode, AddToIgnoreResult, CloneCode, CloneOptions, CloneResult, HandlerOperation,
     InitRepositoryCode, InitRepositoryResult, SetupTrackingCode, SetupTrackingResult,
 };
 

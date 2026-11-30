@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, div, rems,
+    Styled, Window, div, px, rems,
 };
 
 use crate::style::{DISABLED_OPACITY, MergeonStyled as _, Radius, focus_ring_overlay};
@@ -73,6 +73,8 @@ pub struct RadioGroup {
     disabled: bool,
     label: Option<SharedString>,
     on_change: Option<ChangeHandler>,
+    /// Opciones en una sola fila (si no, una por línea).
+    row: bool,
     style: StyleRefinement,
 }
 
@@ -98,6 +100,7 @@ pub fn radio_group(id: impl Into<ElementId>) -> RadioGroup {
         disabled: false,
         label: None,
         on_change: None,
+        row: false,
         style: StyleRefinement::default(),
     }
 }
@@ -138,6 +141,13 @@ impl RadioGroup {
         self.on_change = Some(Rc::new(handler));
         self
     }
+
+    /// Las opciones en una sola fila, alineadas a la izquierda y con un hueco
+    /// de medio control entre ellas (`false` por defecto: una por línea).
+    pub fn row(mut self, row: bool) -> Self {
+        self.row = row;
+        self
+    }
 }
 
 impl Styled for RadioGroup {
@@ -173,6 +183,7 @@ impl RenderOnce for RadioGroup {
         let palette = *cx.palette();
         let radius = Radius::Lg.px(cx);
         let group_disabled = self.disabled;
+        let row = self.row;
         let count = self.options.len();
 
         let enabled: Vec<bool> = self
@@ -228,7 +239,14 @@ impl RenderOnce for RadioGroup {
                     .relative()
                     .flex()
                     .items_center()
-                    .w_full()
+                    // En fila cada opción mide lo suyo; en columna ocupan el ancho.
+                    .map(|this| {
+                        if row {
+                            this.flex_shrink_0()
+                        } else {
+                            this.w_full()
+                        }
+                    })
                     .gap(rems(0.625))
                     .rounded(radius)
                     .border_1()
@@ -303,8 +321,14 @@ impl RenderOnce for RadioGroup {
 
         BaseRadioGroup::new(self.id)
             .flex()
-            .flex_col()
-            .gap(rems(0.375))
+            .map(|this| {
+                if row {
+                    // Medio control de hueco (la altura de una opción es ~20px).
+                    this.flex_row().items_center().gap(px(10.))
+                } else {
+                    this.flex_col().gap(rems(0.375))
+                }
+            })
             .when_some(self.label, |this, label| this.aria_label(label))
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let forward = match event.keystroke.key.as_str() {

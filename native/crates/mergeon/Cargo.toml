@@ -27,6 +27,7 @@ mergeon-view-commits.workspace = true
 mergeon-view-diff.workspace = true
 mergeon-view-home.workspace = true
 mergeon-view-sidebar.workspace = true
+mergeon-terminal.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

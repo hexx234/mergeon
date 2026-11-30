@@ -136,6 +136,8 @@ pub struct ChangesView {
     commit_title: Entity<InputState>,
     /// El cuerpo del mensaje de commit.
     commit_body: Entity<TextareaState>,
+    /// "AI fill": la petición al modelo está en curso.
+    ai_filling: bool,
     /// "Sign (SSH/GPG)", recordado por repositorio.
     sign: bool,
     /// El foco de la lista de archivos: con él, Espacio, D y las flechas son
@@ -417,6 +419,7 @@ impl ChangesView {
             multi_selection: None,
             commit_title,
             commit_body,
+            ai_filling: false,
             sign,
             list_focus: cx.focus_handle(),
             file_diff: SharedString::default(),
@@ -2598,6 +2601,42 @@ impl ChangesView {
     }
 
     /// `handleCommit`: el commit y, si se pidió, el push.
+    /// "AI fill": pide al modelo el asunto y la descripción de lo preparado y
+    /// los deja escritos en la caja de commit.
+    fn ai_fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_filling {
+            return;
+        }
+        self.ai_filling = true;
+        cx.notify();
+
+        let draft = self
+            .model
+            .update(cx, |model, cx| model.ai_draft_commit_message(cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = draft.await;
+            this.update_in(cx, |this, window, cx| {
+                this.ai_filling = false;
+                match result {
+                    Ok((summary, body)) => {
+                        this.commit_title
+                            .update(cx, |state, cx| state.set_value(summary, window, cx));
+                        this.commit_body
+                            .update(cx, |state, cx| state.set_value(body, window, cx));
+                    }
+                    Err(error) => {
+                        this.model.update(cx, |model, cx| {
+                            model.notify_error(&format!("AI fill failed: {error}"), cx);
+                        });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn commit(&mut self, cx: &mut Context<Self>) {
         if !self.is_committable(cx) {
             return;
@@ -3289,6 +3328,13 @@ impl ChangesView {
             .push_after_commit(self.push_after_commit)
             .committable(committable)
             .busy(commit_busy)
+            .ai_filling(self.ai_filling)
+            .on_ai_fill({
+                let this = cx.entity().downgrade();
+                move |window, cx| {
+                    this.update(cx, |this, cx| this.ai_fill(window, cx)).ok();
+                }
+            })
             .disabled(self.is_interaction_locked() && !commit_busy)
             .staged_count(staged_count)
             .branch(branch)

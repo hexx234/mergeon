@@ -288,6 +288,11 @@ pub(crate) struct ShellState {
     pub settings_section: String,
     /// Vista activa (commits o changes)
     pub active_view: WorkspaceSection,
+    /// Vistas por las que se ha pasado, para volver con el botón lateral del
+    /// ratón (4) y avanzar con el 5, como en el navegador.
+    pub view_history: Vec<WorkspaceSection>,
+    /// Dónde se está dentro de `view_history`.
+    pub view_history_index: usize,
     pub visited_repository_ids: BTreeSet<String>,
     pub adding_account_for_settings: bool,
     /// Huella de las refs de cada repositorio abierto pero oculto, tomada al
@@ -326,6 +331,8 @@ impl Default for ShellState {
             settings_tab_open: false,
             settings_section: "appearance".to_string(),
             active_view: WorkspaceSection::Commits,
+            view_history: vec![WorkspaceSection::Commits],
+            view_history_index: 0,
             visited_repository_ids: BTreeSet::new(),
             adding_account_for_settings: false,
             refs_fingerprints: HashMap::new(),
@@ -576,8 +583,14 @@ impl AppModel {
     }
 
     /// `handleChangeView`: muestra una de las vistas fijas del repositorio
-    /// activo.
+    /// activo y la apunta en el historial de navegación.
     pub fn handle_change_view(&mut self, view: WorkspaceSection, cx: &mut Context<Self>) {
+        self.record_view_history(view);
+        self.show_view(view, cx);
+    }
+
+    /// Pinta la vista sin tocar el historial (volver y avanzar).
+    fn show_view(&mut self, view: WorkspaceSection, cx: &mut Context<Self>) {
         self.shell.show_preferences = false;
         self.shell.active_view = view;
         if let Some(path) = self.active_repository().map(|repo| repo.path.clone()) {
@@ -585,6 +598,57 @@ impl AppModel {
         }
         cx.emit(AppEvent::ViewChanged { view });
         cx.notify();
+    }
+
+    /// Apunta `view` como la vista actual: lo que hubiera por delante
+    /// (habiendo vuelto atrás) se descarta.
+    pub(crate) fn record_view_history(&mut self, view: WorkspaceSection) {
+        if self.shell.view_history.get(self.shell.view_history_index) == Some(&view) {
+            return;
+        }
+        self.shell
+            .view_history
+            .truncate(self.shell.view_history_index + 1);
+        self.shell.view_history.push(view);
+        self.shell.view_history_index = self.shell.view_history.len() - 1;
+    }
+
+    /// El historial vuelve a empezar en `view` (al cambiar de repositorio).
+    pub fn reset_view_history(&mut self, view: WorkspaceSection) {
+        self.shell.view_history = vec![view];
+        self.shell.view_history_index = 0;
+    }
+
+    /// Si hay una vista anterior a la que volver.
+    pub fn can_go_back(&self) -> bool {
+        self.shell.view_history_index > 0
+    }
+
+    /// Si hay una vista a la que volver hacia delante.
+    pub fn can_go_forward(&self) -> bool {
+        self.shell.view_history_index + 1 < self.shell.view_history.len()
+    }
+
+    /// Botón 4 del ratón: vuelve a la vista anterior. `false` si no hay.
+    pub fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.can_go_back() {
+            return false;
+        }
+        self.shell.view_history_index -= 1;
+        let view = self.shell.view_history[self.shell.view_history_index];
+        self.show_view(view, cx);
+        true
+    }
+
+    /// Botón 5 del ratón: avanza a la vista que se había dejado atrás.
+    pub fn go_forward(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.can_go_forward() {
+            return false;
+        }
+        self.shell.view_history_index += 1;
+        let view = self.shell.view_history[self.shell.view_history_index];
+        self.show_view(view, cx);
+        true
     }
 
     /// `addAccountFromSettings`: el diálogo de cuenta se abre desde Settings y
@@ -744,7 +808,9 @@ impl AppModel {
 
         if let Some((id, path)) = &active {
             self.shell.visited_repository_ids.insert(id.clone());
-            self.shell.active_view = self.repository_workspace(path).section;
+            let section = self.repository_workspace(path).section;
+            self.shell.active_view = section;
+            self.reset_view_history(section);
         }
         cx.emit(AppEvent::ActiveRepositoryChanged {
             repo_id: new_id.clone(),
@@ -1608,14 +1674,27 @@ impl AppModel {
                             )
                         })
                         .await;
-                    if let Err(error) = opened {
-                        this.update(cx, |this, cx| {
-                            this.notify_error_with(
-                                &format!("Failed to open repository: {error}"),
-                                &error,
-                                cx,
-                            );
-                        });
+                    match opened {
+                        Err(error) => {
+                            this.update(cx, |this, cx| {
+                                this.notify_error_with(
+                                    &format!("Failed to open repository: {error}"),
+                                    &error,
+                                    cx,
+                                );
+                            });
+                        }
+                        Ok(true) => {
+                            // Abrir desde la lista reciente (clic o doble clic)
+                            // entra siempre en All Commits, nunca en Terminal.
+                            this.update(cx, |this, cx| {
+                                this.handle_change_view(
+                                    mergeon_model::workspace_tabs::WorkspaceSection::Commits,
+                                    cx,
+                                );
+                            });
+                        }
+                        Ok(false) => {}
                     }
                 })
             },
@@ -2399,6 +2478,27 @@ impl AppModel {
             if let Err(error) = open.await {
                 this.update(cx, |this, cx| {
                     log::error!("Open explorer error: {error}");
+                    this.notify_error_with("Failed to open folder", &error, cx);
+                });
+            }
+        })
+    }
+
+    /// Abre una carpeta concreta en el explorador del sistema: entra en ella
+    /// (no la muestra seleccionada dentro de su carpeta padre).
+    pub fn open_folder(&mut self, path: &str, cx: &mut Context<Self>) -> Task<()> {
+        let path = path.to_string();
+        let open = self.blocking(cx, move |backend| {
+            backend
+                .shell()
+                .open_path(&path)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        });
+        flow(cx, async move |this, cx| {
+            if let Err(error) = open.await {
+                this.update(cx, |this, cx| {
+                    log::error!("Open folder error: {error}");
                     this.notify_error_with("Failed to open folder", &error, cx);
                 });
             }

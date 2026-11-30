@@ -136,6 +136,8 @@ impl Language {
     /// se analiza; `None` para los lenguajes con reconocedor propio.
     fn grammar(self) -> Option<&'static str> {
         Some(match self {
+            // PHP y Ruby no llevan gramática: sus tablas de tree-sitter pesan
+            // ~3 MB y se quitaron del binario (ver `size.md`).
             Self::Bash => "bash",
             Self::C => "c",
             Self::Cpp => "cpp",
@@ -146,20 +148,21 @@ impl Language {
             Self::JavaScript => "javascript",
             Self::Json => "json",
             Self::Markdown => "markdown",
-            Self::Php => "php",
             Self::Python => "python",
-            Self::Ruby => "ruby",
             Self::Rust => "rust",
             Self::Sql => "sql",
             Self::Tsx => "tsx",
             Self::TypeScript => "typescript",
             Self::Yaml => "yaml",
             // Sin consultas de resaltado en gpui-kit 0.7 (C#, Swift), con una
-            // que no compila contra su gramática (Kotlin) o más fieles con un
-            // reconocedor de línea (ini, toml, Dockerfile).
+            // que no compila contra su gramática (Kotlin), sin gramática por
+            // tamaño (PHP, Ruby) o más fieles con un reconocedor de línea
+            // (ini, toml, Dockerfile).
             Self::CSharp
             | Self::Kotlin
             | Self::Swift
+            | Self::Php
+            | Self::Ruby
             | Self::Toml
             | Self::Dockerfile
             | Self::Ini => return None,
@@ -836,6 +839,131 @@ const CSHARP_KEYWORDS: &[&str] = &[
     "while",
 ];
 
+/// Palabras clave de PHP (sin gramática propia: ver [`Language::grammar`]).
+const PHP_KEYWORDS: &[&str] = &[
+    "abstract",
+    "and",
+    "array",
+    "as",
+    "break",
+    "callable",
+    "case",
+    "catch",
+    "class",
+    "clone",
+    "const",
+    "continue",
+    "declare",
+    "default",
+    "die",
+    "do",
+    "echo",
+    "else",
+    "elseif",
+    "empty",
+    "enddeclare",
+    "endfor",
+    "endforeach",
+    "endif",
+    "endswitch",
+    "endwhile",
+    "enum",
+    "eval",
+    "exit",
+    "extends",
+    "final",
+    "finally",
+    "fn",
+    "for",
+    "foreach",
+    "function",
+    "global",
+    "goto",
+    "if",
+    "implements",
+    "include",
+    "include_once",
+    "instanceof",
+    "insteadof",
+    "interface",
+    "isset",
+    "list",
+    "match",
+    "namespace",
+    "new",
+    "or",
+    "print",
+    "private",
+    "protected",
+    "public",
+    "readonly",
+    "require",
+    "require_once",
+    "return",
+    "static",
+    "switch",
+    "throw",
+    "trait",
+    "try",
+    "unset",
+    "use",
+    "var",
+    "while",
+    "xor",
+    "yield",
+];
+
+/// Palabras clave de Ruby (sin gramática propia: ver [`Language::grammar`]).
+const RUBY_KEYWORDS: &[&str] = &[
+    "alias",
+    "and",
+    "begin",
+    "break",
+    "case",
+    "class",
+    "def",
+    "defined?",
+    "do",
+    "else",
+    "elsif",
+    "end",
+    "ensure",
+    "false",
+    "for",
+    "if",
+    "in",
+    "module",
+    "next",
+    "nil",
+    "not",
+    "or",
+    "redo",
+    "rescue",
+    "retry",
+    "return",
+    "self",
+    "super",
+    "then",
+    "true",
+    "undef",
+    "unless",
+    "until",
+    "when",
+    "while",
+    "yield",
+    "attr_accessor",
+    "attr_reader",
+    "attr_writer",
+    "puts",
+    "print",
+    "require",
+    "require_relative",
+    "raise",
+    "lambda",
+    "proc",
+    "loop",
+];
+
 /// Reconocedor de línea para lenguajes de la familia de C sin consultas de
 /// resaltado: comentarios, cadenas, números, palabras clave y llamadas.
 fn c_like_tokens(code: &str, keywords: &[&str]) -> Vec<Token> {
@@ -919,6 +1047,9 @@ pub fn highlight_tokens(code: &str, language: Option<Language>) -> Vec<Token> {
         Language::Kotlin => c_like_tokens(code, KOTLIN_KEYWORDS),
         Language::Swift => c_like_tokens(code, SWIFT_KEYWORDS),
         Language::CSharp => c_like_tokens(code, CSHARP_KEYWORDS),
+        // PHP y Ruby sin gramática: palabras clave y llamadas, como Kotlin.
+        Language::Php => c_like_tokens(code, PHP_KEYWORDS),
+        Language::Ruby => c_like_tokens(code, RUBY_KEYWORDS),
         // Una línea minificada (JS, JSON, CSS de una sola línea) de decenas de
         // KB congelaba la interfaz en tree-sitter: va sin color.
         _ if has_line_longer_than(code, MAX_HIGHLIGHT_LINE_BYTES) => Vec::new(),

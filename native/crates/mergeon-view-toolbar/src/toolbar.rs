@@ -20,12 +20,11 @@ use gpui_kit::{
 };
 use mergeon_app::{ActionDialogMode, AppModel, RemoteAction};
 use mergeon_gitcmd::{ConflictState, OperationState};
-use mergeon_model::keyboard_shortcuts::{
-    ShortcutAction, combo_label_parts, effective_combo_for, effective_combo_label, is_customized,
-};
+use mergeon_model::keyboard_shortcuts::{ShortcutAction, effective_combo_label};
 use mergeon_model::repositories::{MutationQueue, RepoLifecycleState, Repository};
-use mergeon_ui::style::{control_shadow, text};
-use mergeon_ui::{ActivePaletteExt as _, IconTone, Lucide, Radius};
+use mergeon_model::workspace_tabs::WorkspaceSection;
+use mergeon_ui::style::control_shadow;
+use mergeon_ui::{ActivePaletteExt as _, Lucide, Radius};
 
 use crate::operation_indicator::{OperationActivity, OperationIndicator};
 use crate::parts::{button_icon, mono_font, plain_icon};
@@ -96,18 +95,17 @@ enum ToolbarAction {
     Push,
     Stash,
     Reflog,
-    NewBranch,
+    /// Lupa: abre la búsqueda de commits (antes era el campo falso de la barra).
+    Search,
     OpenEditor,
-    OpenTerminal,
     OpenExplorer,
 }
 
 /// Botones de solo ícono de la derecha.
-const ICON_ACTIONS: [ToolbarAction; 5] = [
+const ICON_ACTIONS: [ToolbarAction; 4] = [
     ToolbarAction::Reflog,
-    ToolbarAction::NewBranch,
+    ToolbarAction::Search,
     ToolbarAction::OpenEditor,
-    ToolbarAction::OpenTerminal,
     ToolbarAction::OpenExplorer,
 ];
 
@@ -119,9 +117,8 @@ impl ToolbarAction {
             Self::Push => "toolbar-push",
             Self::Stash => "toolbar-stash",
             Self::Reflog => "toolbar-reflog",
-            Self::NewBranch => "toolbar-new-branch",
+            Self::Search => "toolbar-search-button",
             Self::OpenEditor => "toolbar-open-editor",
-            Self::OpenTerminal => "toolbar-open-terminal",
             Self::OpenExplorer => "toolbar-open-explorer",
         }
     }
@@ -134,9 +131,8 @@ impl ToolbarAction {
             Self::Push => "Push",
             Self::Stash => "Stash",
             Self::Reflog => "Reflog",
-            Self::NewBranch => "New Branch",
+            Self::Search => "Search commits",
             Self::OpenEditor => "Open in Editor",
-            Self::OpenTerminal => "Open Terminal",
             Self::OpenExplorer => "Show in Folder",
         }
     }
@@ -149,9 +145,8 @@ impl ToolbarAction {
             Self::Stash => Lucide::Archive,
             // `History` de lucide-vue-next: el catálogo lo trae con su nombre nuevo.
             Self::Reflog => Lucide::RotateCcwClock,
-            Self::NewBranch => Lucide::GitBranchPlus,
+            Self::Search => Lucide::Search,
             Self::OpenEditor => Lucide::CodeXml,
-            Self::OpenTerminal => Lucide::SquareTerminal,
             Self::OpenExplorer => Lucide::FolderSearch2,
         }
     }
@@ -162,9 +157,9 @@ impl ToolbarAction {
             Self::Pull => Some(ShortcutAction::Pull),
             Self::Push => Some(ShortcutAction::Push),
             Self::Reflog => Some(ShortcutAction::ShowReflog),
-            Self::NewBranch => Some(ShortcutAction::NewBranch),
+            Self::Search => Some(ShortcutAction::SearchCommits),
             Self::OpenEditor => Some(ShortcutAction::OpenInEditor),
-            Self::Stash | Self::OpenTerminal | Self::OpenExplorer => None,
+            Self::Stash | Self::OpenExplorer => None,
         }
     }
 
@@ -202,8 +197,7 @@ impl ToolbarAction {
             Self::Pull => Some("pull"),
             Self::Push => Some("push"),
             Self::Stash => Some("stash"),
-            Self::NewBranch => Some("create-branch"),
-            Self::Reflog | Self::OpenEditor | Self::OpenTerminal | Self::OpenExplorer => None,
+            Self::Reflog | Self::Search | Self::OpenEditor | Self::OpenExplorer => None,
         }
     }
 }
@@ -249,6 +243,10 @@ struct ToolbarState {
     push_tags: bool,
     /// Atajos personalizados para los tooltips y el buscador.
     keyboard_shortcuts: BTreeMap<String, String>,
+    /// Si se ve el panel de detalles del commit (botón de la derecha).
+    inspector_visible: bool,
+    /// Ese botón solo tiene sentido en All Commits.
+    show_inspector_button: bool,
 }
 
 impl ToolbarState {
@@ -285,6 +283,8 @@ impl ToolbarState {
             push_dialog_mode: model.action_dialog_mode(RemoteAction::Push),
             push_tags: model.action_defaults().push.push_tags,
             keyboard_shortcuts: model.keyboard_shortcuts().clone(),
+            inspector_visible: model.commit_inspector_visible(),
+            show_inspector_button: model.active_view() == WorkspaceSection::Commits,
         })
     }
 }
@@ -360,9 +360,8 @@ impl ToolbarView {
             ToolbarAction::Push => model.handle_push(cx),
             ToolbarAction::Stash => model.handle_stash(cx).detach(),
             ToolbarAction::Reflog => model.handle_shortcut(ShortcutAction::ShowReflog, cx),
-            ToolbarAction::NewBranch => model.handle_new_branch(cx).detach(),
+            ToolbarAction::Search => model.handle_shortcut(ShortcutAction::SearchCommits, cx),
             ToolbarAction::OpenEditor => model.handle_open_in_editor(cx).detach(),
-            ToolbarAction::OpenTerminal => model.handle_open_terminal(cx).detach(),
             ToolbarAction::OpenExplorer => model.handle_open_explorer(cx).detach(),
         });
     }
@@ -450,6 +449,38 @@ impl ToolbarView {
 
     /// `.action-btn-icon`: botón de 30px solo con ícono. Ocupado, cambia el
     /// ícono por uno que gira.
+    /// Botón de solo ícono que muestra u oculta el panel de detalles del
+    /// commit: es un único sitio y el ícono cambia según el estado.
+    fn inspector_button(visible: bool, cx: &mut Context<Self>) -> mergeon_ui::Button {
+        let (id, icon, tooltip) = if visible {
+            (
+                "toolbar-hide-inspector",
+                Lucide::PanelRightClose,
+                "Hide commit details",
+            )
+        } else {
+            (
+                "toolbar-show-inspector",
+                Lucide::PanelRightOpen,
+                "Show commit details",
+            )
+        };
+        mergeon_ui::button(id)
+            .ghost()
+            .sm()
+            .w(px(30.))
+            .h(px(30.))
+            .px_0()
+            .rounded(Radius::Md.px(cx))
+            .tooltip(tooltip)
+            .child(plain_icon(icon, 16.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.model.update(cx, |model, cx| {
+                    model.toggle_commit_inspector(cx).detach();
+                });
+            }))
+    }
+
     fn icon_button(
         action: ToolbarAction,
         busy: bool,
@@ -592,23 +623,6 @@ pub fn search_shortcut_keys(is_mac: bool) -> [&'static str; 2] {
     if is_mac { ["⌘", "K"] } else { ["Ctrl", "K"] }
 }
 
-/// Teclas efectivas del buscador de commits (si el usuario lo personalizó,
-/// muestra su combo; si lo desvinculó, devuelve vacío).
-pub fn effective_search_shortcut_keys(
-    shortcuts: &BTreeMap<String, String>,
-    is_mac: bool,
-) -> Vec<String> {
-    if !is_customized(ShortcutAction::SearchCommits, shortcuts) {
-        return search_shortcut_keys(is_mac)
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-    }
-    effective_combo_for(ShortcutAction::SearchCommits, shortcuts)
-        .map(|combo| combo_label_parts(&combo, is_mac))
-        .unwrap_or_default()
-}
-
 /// Texto del buscador de la barra.
 pub const SEARCH_PLACEHOLDER: &str = "Search commits, authors, hashes…";
 
@@ -729,71 +743,6 @@ impl ToolbarView {
                 )
             })
     }
-
-    /// Abre la búsqueda de commits de la app (la del panel lateral), como
-    /// el atajo.
-    fn open_search(&mut self, cx: &mut Context<Self>) {
-        self.model.update(cx, |model, cx| {
-            model.handle_shortcut(ShortcutAction::SearchCommits, cx);
-        });
-    }
-
-    /// `.search`: parece un campo, pero no busca por sí mismo: lleva a la
-    /// búsqueda de commits que ya existe (la lupa del panel lateral). Con
-    /// `grow` se lleva el ancho que sobre (fila de abajo en la barra de dos
-    /// filas).
-    fn search_field(
-        &self,
-        grow: bool,
-        shortcuts: &BTreeMap<String, String>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let palette = *cx.palette();
-        let keys = effective_search_shortcut_keys(shortcuts, cfg!(target_os = "macos"));
-        div()
-            .id("toolbar-search")
-            .test_support()
-            .aria_label(SEARCH_PLACEHOLDER)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .w(px(320.))
-            .min_w(px(180.))
-            .h(px(28.))
-            .pl(px(8.))
-            .pr(px(4.))
-            .border_1()
-            .border_color(palette.border_control)
-            .rounded(Radius::Md.px(cx))
-            .bg(palette.bg_base)
-            .text_color(palette.text_3)
-            .cursor_text()
-            .hover(|style| style.border_color(palette.text_2))
-            .child(
-                mergeon_ui::icon(Lucide::Search)
-                    .size(px(14.))
-                    .text_color(palette.text_3),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(SEARCH_PLACEHOLDER),
-            )
-            .when(!keys.is_empty(), |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .gap(px(2.))
-                        .children(keys.into_iter().map(mergeon_ui::kbd)),
-                )
-            })
-            .when(grow, |this| this.flex_1())
-            .on_click(cx.listener(|this, _, _, cx| this.open_search(cx)))
-            .into_any_element()
-    }
 }
 
 impl Render for ToolbarView {
@@ -803,8 +752,8 @@ impl Render for ToolbarView {
         // ventana con cada aviso suyo.
         let state = self.shown.clone();
         let Some(ToolbarState {
-            branch_label,
-            head_hash,
+            branch_label: _,
+            head_hash: _,
             repo_busy,
             operation_state,
             conflict_state,
@@ -820,6 +769,8 @@ impl Render for ToolbarView {
             push_dialog_mode,
             push_tags,
             keyboard_shortcuts,
+            inspector_visible,
+            show_inspector_button,
         }) = state
         else {
             return div().into_any_element();
@@ -925,68 +876,6 @@ impl Render for ToolbarView {
                 )
             });
 
-        // Señal: `.tb-btn` con la rama actual y el commit en el que está.
-        // Es un botón: abre el selector rápido de ramas.
-        let text_3 = palette.text_3;
-        let location = div()
-            .id("toolbar-branch-button")
-            .test_support()
-            .aria_label(SharedString::from(format!(
-                "Switch branch ({branch_label})"
-            )))
-            .flex()
-            .flex_shrink_1()
-            .items_center()
-            .gap(px(6.))
-            .min_w(px(96.))
-            .max_w(px(320.))
-            .h(px(28.))
-            .px(px(8.))
-            .rounded(Radius::Md.px(cx))
-            .cursor_pointer()
-            .hover(move |button| button.bg(palette.bg_hover))
-            .active(move |button| button.bg(palette.bg_pressed))
-            .tooltip(mergeon_ui::tooltip("Switch branch…"))
-            .child(
-                mergeon_ui::icon(Lucide::GitBranch)
-                    .size(px(14.))
-                    .tone(IconTone::Muted),
-            )
-            .child(
-                div()
-                    .id("toolbar-branch")
-                    .test_support()
-                    .aria_label(branch_label.clone())
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_1)
-                    .child(branch_label),
-            )
-            .when_some(head_hash, |this, hash| {
-                let title: SharedString = toolbar_head_title(&hash).into();
-                this.child(
-                    div()
-                        .id("toolbar-head")
-                        .test_support()
-                        .aria_label(title.clone())
-                        .tooltip(mergeon_ui::tooltip(title))
-                        .flex_shrink_0()
-                        .font_family(mono_font(cx))
-                        .text_size(text::CAPTION)
-                        .text_color(text_3)
-                        .child(hash),
-                )
-            })
-            .child(
-                mergeon_ui::icon(Lucide::ChevronDown)
-                    .size(px(12.))
-                    .text_color(text_3),
-            )
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::OpenBranchPicker)));
-
-        let search = self.search_field(compact, &keyboard_shortcuts, cx);
-
         let right = div()
             .flex()
             .flex_shrink_0()
@@ -1002,7 +891,13 @@ impl Render for ToolbarView {
                     &keyboard_shortcuts,
                     cx,
                 )
-            }));
+            }))
+            // El último de la derecha, solo en All Commits: en Local Changes,
+            // Terminal o cualquier otra vista no hay detalles de commit que
+            // mostrar y el botón despistaría.
+            .when(show_inspector_button, |this| {
+                this.child(Self::inspector_button(inspector_visible, cx))
+            });
 
         div()
             .id("toolbar")
@@ -1017,63 +912,42 @@ impl Render for ToolbarView {
             .border_b_1()
             .border_color(palette.border_hair)
             .map(|toolbar| {
-                if compact {
-                    // Dos filas: las acciones arriba y, debajo, dónde estás y
-                    // el buscador, que se lleva el ancho que sobre.
-                    toolbar
-                        .flex_col()
-                        .gap(px(6.))
-                        .py(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(actions)
-                                .child(div().flex_1())
-                                .child(right),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(location)
-                                .child(search),
-                        )
-                } else {
-                    // Tres zonas: las acciones a la izquierda, el buscador al
-                    // centro de la ventana (las zonas laterales crecen igual)
-                    // y, a su derecha, la rama y luego los íconos. Así las
-                    // dos zonas pesan parecido y la rama no se corta en
-                    // ventanas normales.
-                    toolbar
-                        .items_center()
-                        .gap(px(12.))
-                        .h(TOOLBAR_HEIGHT)
-                        .child(
-                            div()
-                                .id("toolbar-left")
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .child(actions),
-                        )
-                        .child(search)
-                        .child(
-                            div()
-                                .id("toolbar-right")
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(location)
-                                .child(div().flex_1().min_w(px(6.)))
-                                .child(right),
-                        )
-                }
+                // Una sola fila a cualquier ancho: las acciones a la
+                // izquierda y los íconos (Operation log, lupa, …) a la derecha.
+                // El buscador es la lupa: el campo de antes parecía un input
+                // pero solo abría el diálogo de búsqueda.
+                toolbar
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .py(px(6.))
+                    .h(TOOLBAR_HEIGHT)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .w_full()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .id("toolbar-left")
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .child(actions),
+                            )
+                            .child(
+                                div()
+                                    .id("toolbar-right")
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(right),
+                            ),
+                    )
             })
             // La consulta de contenedor del original: la disposición depende
             // del ancho real de la barra, que solo se conoce tras el layout.

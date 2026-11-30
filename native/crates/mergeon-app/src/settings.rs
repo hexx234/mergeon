@@ -24,19 +24,67 @@ use mergeon_model::keyboard_shortcuts::{
 use mergeon_model::resizable_width::ResizableWidth;
 use mergeon_model::sidebar_width::{saved_sidebar_width, sidebar_width, sidebar_width_settings};
 use mergeon_store::{
-    ActionDefaults, ActionDialogMode, ActionDialogs, DEFAULT_AUTO_FETCH_INTERVAL_MINUTES,
-    EXTERNAL_EDITOR_KEY, ExternalEditorSettings, KEYBOARD_SHORTCUTS_KEY, RemoteAction, Settings,
-    SettingsUpdate, SidebarSections, Theme,
+    AI_KEY, ActionDefaults, ActionDialogMode, ActionDialogs, AiSettings, CommitDateFormat,
+    DEFAULT_AUTO_FETCH_INTERVAL_MINUTES, EXTERNAL_EDITOR_KEY, ExternalEditorSettings,
+    GitImplementation, KEYBOARD_SHORTCUTS_KEY, RemoteAction, Settings, SettingsUpdate,
+    SidebarSections, TerminalShell, Theme, ThemeAccent,
 };
 use serde_json::{Value, json};
 
 use crate::tasks::flow;
 use crate::{AppEvent, AppModel};
 
+/// El diff de lo preparado (`git diff --cached`) del repositorio.
+fn staged_diff(repo_path: &str) -> Result<String, String> {
+    let git = mergeon_gitcmd::Git::new(repo_path);
+    let diff = git
+        .raw(["diff", "--cached", "--no-color", "--unified=3"])
+        .map_err(|error| error.to_string())?;
+    let diff = diff.trim();
+    if diff.is_empty() {
+        return Err("Stage the changes first".to_string());
+    }
+    Ok(diff.to_string())
+}
+
+/// Fija el `git` que ejecuta la app (o vuelve al del `PATH`).
+fn apply_git_program(implementation: GitImplementation, path: &str) {
+    let program = match implementation {
+        GitImplementation::System => None,
+        GitImplementation::Custom => {
+            let path = path.trim();
+            (!path.is_empty()).then(|| std::path::PathBuf::from(path))
+        }
+    };
+    mergeon_gitcmd::set_git_program(program);
+}
+
+/// Si el tema queda oscuro: `system` sigue la apariencia de la ventana.
+fn theme_is_dark(theme: Theme, cx: &gpui_kit::App) -> bool {
+    match theme {
+        Theme::Dark => true,
+        Theme::Light => false,
+        Theme::System => matches!(
+            cx.window_appearance(),
+            gpui_kit::WindowAppearance::Dark | gpui_kit::WindowAppearance::VibrantDark
+        ),
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct SettingsState {
     /// `isDark` de `useTheme`: oscuro por defecto.
     pub is_dark: bool,
+    /// Preferencia guardada (`settings.theme`): claro, oscuro o seguir al sistema.
+    pub theme_preference: Theme,
+    /// Paleta de acento guardada (`settings.accentTheme`).
+    pub accent_theme: ThemeAccent,
+    /// Intérprete de la pestaña Terminal (`settings.terminalShell`).
+    pub terminal_shell: TerminalShell,
+    /// De dónde sale el `git` (`settings.gitImplementation`).
+    pub git_implementation: GitImplementation,
+    /// Ruta del git propio (`settings.gitPath`).
+    pub git_path: String,
     pub auto_fetch_enabled: bool,
     pub auto_fetch_interval_minutes: u32,
     /// Notificar al escritorio las operaciones de red largas que terminan sin
@@ -51,6 +99,8 @@ pub(crate) struct SettingsState {
     pub sidebar_sections: SidebarSections,
     /// El editor externo elegido (lo que muestra Settings → Git).
     pub external_editor: ExternalEditorSettings,
+    /// El proveedor de IA configurado (Settings → AI).
+    pub ai: AiSettings,
     /// Ejecutar Fetch / Pull / Push directamente sin diálogo cuando hay valores
     /// por defecto seguros (`settings.skipActionDialogs`).
     pub skip_action_dialogs: bool,
@@ -61,6 +111,12 @@ pub(crate) struct SettingsState {
     pub action_defaults: ActionDefaults,
     /// Atajos de teclado personalizados (`settings.keyboardShortcuts`).
     pub keyboard_shortcuts: BTreeMap<String, String>,
+    /// Formato de la columna DATE del historial (`commitView.dateFormat`).
+    pub commit_date_format: CommitDateFormat,
+    /// Anchos a mano de las columnas DATE, AUTHOR, HASH y MESSAGE del historial.
+    pub commit_column_widths: (Option<f32>, Option<f32>, Option<f32>, Option<f32>),
+    /// Si se ve el panel de detalles del commit (`commitView.showInspector`).
+    pub commit_inspector_visible: bool,
     /// Preferencias de la pestaña "Local Changes".
     pub local_changes: LocalChangesPrefs,
     local_changes_loaded: bool,
@@ -102,6 +158,11 @@ impl Default for SettingsState {
     fn default() -> Self {
         Self {
             is_dark: true,
+            theme_preference: Theme::Light,
+            accent_theme: ThemeAccent::default(),
+            terminal_shell: TerminalShell::default(),
+            git_implementation: GitImplementation::default(),
+            git_path: String::new(),
             auto_fetch_enabled: true,
             auto_fetch_interval_minutes: DEFAULT_AUTO_FETCH_INTERVAL_MINUTES,
             desktop_notifications: true,
@@ -112,10 +173,14 @@ impl Default for SettingsState {
             history_width: None,
             sidebar_sections: SidebarSections::default(),
             external_editor: ExternalEditorSettings::default(),
+            ai: AiSettings::default(),
             skip_action_dialogs: false,
             action_dialogs: ActionDialogs::default(),
             action_defaults: ActionDefaults::default(),
             keyboard_shortcuts: BTreeMap::new(),
+            commit_date_format: CommitDateFormat::default(),
+            commit_column_widths: (None, None, None, None),
+            commit_inspector_visible: true,
             local_changes: LocalChangesPrefs::default(),
             local_changes_loaded: false,
         }
@@ -201,7 +266,9 @@ impl AppModel {
         flow(cx, async move |this, cx| {
             let settings = read.await;
             this.update(cx, |this, cx| {
-                this.settings.is_dark = settings.theme == Theme::Dark;
+                this.settings.theme_preference = settings.theme;
+                this.settings.accent_theme = settings.accent_theme;
+                this.settings.is_dark = theme_is_dark(settings.theme, cx);
                 this.apply_theme(cx);
             });
         })
@@ -210,17 +277,47 @@ impl AppModel {
     /// Cambia el tema, lo aplica y lo guarda (el `watch(isDark)` del
     /// original).
     pub fn set_dark(&mut self, dark: bool, cx: &mut Context<Self>) -> Task<()> {
-        if self.settings.is_dark == dark {
+        self.choose_theme(if dark { Theme::Dark } else { Theme::Light }, cx)
+    }
+
+    /// La preferencia de tema (`light`, `dark` o `system`).
+    pub fn theme_preference(&self) -> Theme {
+        self.settings.theme_preference
+    }
+
+    /// La paleta de acento (`settings.accentTheme`).
+    pub fn accent_theme(&self) -> ThemeAccent {
+        self.settings.accent_theme
+    }
+
+    /// Elige el tema y lo guarda. Con `system` el oscuro se resuelve contra la
+    /// apariencia del sistema en cada aplicación.
+    pub fn choose_theme(&mut self, theme: Theme, cx: &mut Context<Self>) -> Task<()> {
+        let dark = theme_is_dark(theme, cx);
+        // Sin cambio no se escribe nada (pero un `is_dark` desfasado se corrige).
+        if self.settings.theme_preference == theme && self.settings.is_dark == dark {
             return Task::ready(());
         }
-
+        self.settings.theme_preference = theme;
         self.settings.is_dark = dark;
         self.apply_theme(cx);
-
-        // Guardar en electron-store
         self.persist_settings(
-            json!({ "theme": if dark { "dark" } else { "light" } }),
+            json!({ "theme": theme.as_str() }),
             "Failed to save the theme setting",
+            cx,
+        )
+    }
+
+    /// Elige la paleta de acento y la guarda.
+    pub fn save_accent_theme(&mut self, accent: ThemeAccent, cx: &mut Context<Self>) -> Task<()> {
+        if self.settings.accent_theme == accent {
+            return Task::ready(());
+        }
+        self.settings.accent_theme = accent;
+        self.apply_theme(cx);
+        self.persist_settings(
+            json!({ "accentTheme": accent.as_str() }),
+            "Failed to save the accent palette",
             cx,
         )
     }
@@ -272,6 +369,22 @@ impl AppModel {
                     cx,
                 );
                 this.settings.external_editor = settings.external_editor;
+                this.settings.ai = settings.ai;
+                this.settings.commit_date_format = settings.commit_view.date_format;
+                this.settings.commit_inspector_visible = settings.commit_view.show_inspector;
+                this.settings.commit_column_widths = (
+                    settings.commit_view.date_column_width.map(|w| w as f32),
+                    settings.commit_view.author_column_width.map(|w| w as f32),
+                    settings.commit_view.hash_column_width.map(|w| w as f32),
+                    settings.commit_view.message_column_width.map(|w| w as f32),
+                );
+                this.settings.terminal_shell = settings.terminal_shell;
+                this.settings.git_implementation = settings.git_implementation;
+                this.settings.git_path = settings.git_path.clone();
+                apply_git_program(settings.git_implementation, &settings.git_path);
+                this.settings.theme_preference = settings.theme;
+                this.settings.accent_theme = settings.accent_theme;
+                this.settings.is_dark = theme_is_dark(settings.theme, cx);
                 this.settings.skip_action_dialogs = settings.skip_action_dialogs;
                 this.settings.action_dialogs = settings.action_dialogs;
                 this.settings.action_defaults = settings.action_defaults;
@@ -559,6 +672,201 @@ impl AppModel {
                 });
             }
         })
+    }
+
+    // ------------------------------------------------------------------
+    // Proveedor de IA (`settings.ai`)
+    // ------------------------------------------------------------------
+
+    /// El proveedor de IA configurado en Settings → AI.
+    pub fn ai_settings(&self) -> &AiSettings {
+        &self.settings.ai
+    }
+
+    /// Guarda el proveedor de IA. Si no cambió nada no escribe.
+    pub fn save_ai_settings(&mut self, ai: AiSettings, cx: &mut Context<Self>) -> Task<()> {
+        if self.settings.ai == ai {
+            return Task::ready(());
+        }
+        self.settings.ai = ai.clone();
+        cx.notify();
+        let patch = json!({
+            AI_KEY: serde_json::to_value(&ai).unwrap_or(Value::Null)
+        });
+        self.persist_settings(patch, "Failed to save the AI settings", cx)
+    }
+
+    /// Pide al modelo un asunto y una descripción para lo preparado
+    /// (`git diff --cached` del repositorio activo).
+    pub fn ai_draft_commit_message(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(String, String), String>> {
+        let Some(repo_path) = self.active_repository().map(|repo| repo.path.clone()) else {
+            return Task::ready(Err("No repository is open".to_string()));
+        };
+        let ai = self.settings.ai.clone();
+        self.blocking(cx, move |_backend| {
+            let diff = staged_diff(&repo_path)?;
+            crate::ai::draft_commit_message(&ai, &diff)
+        })
+    }
+
+    /// Lista los modelos del proveedor (`GET {base}/models`) fuera del hilo de
+    /// la interfaz.
+    pub fn fetch_ai_models(&mut self, cx: &mut Context<Self>) -> Task<Result<Vec<String>, String>> {
+        let ai = self.settings.ai.clone();
+        self.blocking(cx, move |_backend| crate::ai::fetch_models(&ai))
+    }
+
+    /// Formato de la columna DATE del historial (`commitView.dateFormat`).
+    pub fn commit_date_format(&self) -> CommitDateFormat {
+        self.settings.commit_date_format
+    }
+
+    /// Guarda el formato de la columna DATE. Lo aplica al momento la lista del
+    /// historial (el aviso del modelo la refresca).
+    pub fn save_commit_date_format(
+        &mut self,
+        format: CommitDateFormat,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        if self.settings.commit_date_format == format {
+            return Task::ready(());
+        }
+        self.settings.commit_date_format = format;
+        cx.notify();
+        self.persist_settings(
+            json!({ "commitView": { "dateFormat": format.as_str() } }),
+            "Failed to save the date format",
+            cx,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // General: terminal y git (`settings.terminalShell` / `gitImplementation`)
+    // ------------------------------------------------------------------
+
+    /// El intérprete de la pestaña Terminal.
+    pub fn terminal_shell(&self) -> TerminalShell {
+        self.settings.terminal_shell
+    }
+
+    /// Guarda el intérprete de la pestaña Terminal.
+    pub fn save_terminal_shell(
+        &mut self,
+        shell: TerminalShell,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        if self.settings.terminal_shell == shell {
+            return Task::ready(());
+        }
+        self.settings.terminal_shell = shell;
+        cx.notify();
+        self.persist_settings(
+            json!({ "terminalShell": shell.as_str() }),
+            "Failed to save the terminal shell",
+            cx,
+        )
+    }
+
+    /// De dónde sale el `git` de la app.
+    pub fn git_implementation(&self) -> GitImplementation {
+        self.settings.git_implementation
+    }
+
+    /// La ruta del git propio (vacía con el del sistema).
+    pub fn git_path(&self) -> &str {
+        &self.settings.git_path
+    }
+
+    /// Con qué git se ejecutan los comandos ahora mismo: `git` del `PATH` o el
+    /// ejecutable elegido.
+    pub fn save_git_implementation(
+        &mut self,
+        implementation: GitImplementation,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        if self.settings.git_implementation == implementation {
+            return Task::ready(());
+        }
+        self.settings.git_implementation = implementation;
+        apply_git_program(implementation, &self.settings.git_path);
+        cx.notify();
+        self.persist_settings(
+            json!({ "gitImplementation": implementation.as_str() }),
+            "Failed to save the Git implementation",
+            cx,
+        )
+    }
+
+    /// Guarda la ruta del git propio y la usa si esa es la implementación
+    /// elegida.
+    pub fn save_git_path(&mut self, path: &str, cx: &mut Context<Self>) -> Task<()> {
+        let path = path.trim().to_string();
+        if self.settings.git_path == path {
+            return Task::ready(());
+        }
+        self.settings.git_path = path.clone();
+        apply_git_program(self.settings.git_implementation, &path);
+        cx.notify();
+        self.persist_settings(
+            json!({ "gitPath": path }),
+            "Failed to save the Git path",
+            cx,
+        )
+    }
+
+    /// Si se ve el panel de detalles del commit (`commitView.showInspector`).
+    pub fn commit_inspector_visible(&self) -> bool {
+        self.settings.commit_inspector_visible
+    }
+
+    /// Muestra u oculta ese panel y lo guarda. `false` si el nuevo valor es
+    /// "visible" (lo usan los botones para elegir el ícono).
+    pub fn toggle_commit_inspector(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let visible = !self.settings.commit_inspector_visible;
+        self.settings.commit_inspector_visible = visible;
+        cx.notify();
+        self.persist_settings(
+            json!({ "commitView": { "showInspector": visible } }),
+            "Failed to save the commit details panel",
+            cx,
+        )
+    }
+
+    /// Anchos a mano de las columnas DATE, AUTHOR, HASH y MESSAGE
+    /// (`commitView.*ColumnWidth`).
+    pub fn commit_column_widths(&self) -> (Option<f32>, Option<f32>, Option<f32>, Option<f32>) {
+        self.settings.commit_column_widths
+    }
+
+    /// Guarda el ancho de una columna del historial (`dateColumnWidth`,
+    /// `authorColumnWidth`, `hashColumnWidth` o `messageColumnWidth`).
+    pub fn save_commit_column_width(
+        &mut self,
+        key: &str,
+        width: f64,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let width = width.clamp(48.0, 400.0);
+        let mut widths = self.settings.commit_column_widths;
+        match key {
+            "dateColumnWidth" => widths.0 = Some(width as f32),
+            "authorColumnWidth" => widths.1 = Some(width as f32),
+            "hashColumnWidth" => widths.2 = Some(width as f32),
+            "messageColumnWidth" => widths.3 = Some(width as f32),
+            _ => {}
+        }
+        if self.settings.commit_column_widths != widths {
+            self.settings.commit_column_widths = widths;
+            cx.notify();
+        }
+        self.persist_settings(
+            json!({ "commitView": { key: width } }),
+            "Failed to save the column width",
+            cx,
+        )
     }
 
     // ------------------------------------------------------------------

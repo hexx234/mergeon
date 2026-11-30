@@ -13,8 +13,8 @@ use gpui_kit::{
     Anchor, App, ClickEvent, FontWeight, Pixels, ScrollHandle, SharedString, Window, canvas, div,
     px,
 };
+use mergeon_app::CommitDateFormat;
 use mergeon_model::commit_view_utils::CommitRow;
-use mergeon_model::format::format_date_time;
 use mergeon_ui::menu::MenuItem;
 use mergeon_ui::{ActivePaletteExt as _, IconTone, Lucide, Radius};
 use mergeon_view_diff::code_font_family;
@@ -173,6 +173,8 @@ struct BodyState {
 #[derive(IntoElement)]
 pub struct CommitSummaryHeader {
     commit: CommitRow,
+    /// Formato de la fecha: el mismo que la columna DATE del historial.
+    date_format: CommitDateFormat,
     expanded: bool,
     body_max_height: Option<Pixels>,
     checkout_disabled: bool,
@@ -184,9 +186,17 @@ pub struct CommitSummaryHeader {
 }
 
 impl CommitSummaryHeader {
+    /// La fecha de la cabecera usa el formato elegido para la columna DATE
+    /// (`settings.commitView.dateFormat`).
+    pub fn date_format(mut self, format: CommitDateFormat) -> Self {
+        self.date_format = format;
+        self
+    }
+
     pub fn new(commit: &CommitRow) -> Self {
         Self {
             commit: commit.clone(),
+            date_format: CommitDateFormat::default(),
             expanded: false,
             body_max_height: None,
             checkout_disabled: false,
@@ -623,7 +633,8 @@ impl RenderOnce for CommitSummaryHeader {
                     }),
             );
 
-        // Antes se pintaba el ISO tal cual; la fecha exacta queda en el tooltip.
+        // La misma fecha que la columna DATE del historial; la exacta queda en
+        // el tooltip.
         let date = div()
             .id("summary-date")
             .test_support()
@@ -632,7 +643,7 @@ impl RenderOnce for CommitSummaryHeader {
             .font_family(mono.clone())
             .text_size(px(11.5))
             .text_color(palette.text_3)
-            .child(format_date_time(commit.full_date.as_str()));
+            .child(crate::history_list::compact_date(&commit, self.date_format));
 
         let parents = parent_hashes(&commit.parents);
         let on_select_parent = self.on_select_parent;

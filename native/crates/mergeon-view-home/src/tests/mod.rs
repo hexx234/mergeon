@@ -12,5 +12,4 @@ mod home;
 mod launcher;
 mod path_field;
 mod preferences;
-mod readme;
 mod settings;

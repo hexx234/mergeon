@@ -262,6 +262,9 @@ Qué hace por su cuenta:
   en el índice y se lo da a la lista (`set_working_changes`). Al pulsar la fila
   pasa a Local Changes (`show_workspace_home(.., Changes)` en modo espacio de
   trabajo) y emite `ChangeView(Changes)`.
+- **Inspector**: se puede ocultar con el botón de la esquina de la barra
+  (`commitView.showInspector`, `AppModel::toggle_commit_inspector`). Sin panel
+  no se pinta el divisor y el historial ocupa todo el ancho.
 - **Inspector**: Checkout y Cherry-pick de la cabecera ejecutan
   `run_command` (Checkout desactivado como su entrada del menú); ⋯ abre
   `commit_menu`, el mismo menú que el clic derecho en la fila; el segmentado
@@ -455,6 +458,44 @@ pub const WORKING_CHANGES_ROW_ID: &str = "working-changes";
   el diálogo de checkout con ese único destino: `ref_checkout_target`). Una
   remota cuya local ya existe cambia a la local. La rama actual: "You are
   already on 'main'.". Tags y HEAD desanclado: el doble clic es el de la fila.
+- **Formato de la columna DATE**: clic derecho en la cabecera `DATE` abre un
+  menú con dos formatos —el de la app (relativo «24 min ago» y fecha corta
+  «10 nov») y `YYYY-MM-DD HH:MM` (sin segundos)— con una marca en el activo.
+  Se guarda en `settings.commitView.dateFormat`
+  (`CommitDateFormat::{Default, Iso}`); con el formato ISO la columna mide
+  124px para que el texto entre completo. `AppModel::save_commit_date_format`
+  escribe el ajuste y `CommitsView` se lo pasa a la lista (y a la cabecera del
+  commit) en cada aviso del modelo.
+- **Anchos de columna arrastrables**: las asas (`column-handle-author`,
+  `column-handle-date`) van **sobre la línea divisoria** —`AUTHOR|DATE` y
+  `DATE|HASH`— y se pintan después de las columnas para quedar siempre por
+  encima (si no, el contenedor de la columna de la derecha tapaba la mitad del
+  asa y la línea exacta no se podía agarrar).
+  La línea **sigue al cursor**: al arrastrarla, la columna de su izquierda
+  crece exactamente lo que la de su derecha encoge (`ColumnDivider::{AuthorDate,
+  DateHash}`), así que arrastrar el borde izquierdo de `DATE` hacia la
+  izquierda comprime `AUTHOR` y `DATE` se va con el ratón; el bloque de la
+  derecha no cambia de tamaño total y el mensaje flexible no se mueve. Los
+  El texto de `AUTHOR`, `DATE` y `HASH` empieza `DIVIDER_ROOM` (6px) a la
+  derecha de su línea divisoria, y esos 6px se le quitan al hueco de la derecha
+  (`COLUMN_GAP`), así que el ancho útil de la columna no cambia. Sin ese aire el
+  filete del asa caía sobre el primer trazo de la letra y `HASH` se leía `ASH`.
+  Los mínimos son `MIN_MESSAGE_COLUMN`, `MIN_AUTHOR_COLUMN`, `MIN_DATE_COLUMN`
+  (con el formato ISO, `MIN_ISO_DATE_COLUMN`: la fecha nunca se queda a medias),
+  `MIN_HASH_COLUMN`; el tope es `MAX_COLUMN` para las columnas con ancho propio
+  (el mensaje es el hueco y puede medir lo que sobre). También se arrastra
+  `MESSAGE|AUTHOR` (`column-handle-message`): el mensaje se comprime y AUTHOR
+  crece, y como el mensaje se deduce del resto solo se guarda el ancho de
+  AUTHOR. Las tres columnas con ancho propio se guardan en
+  `settings.commitView.{author,date,hash}ColumnWidth` (`ColumnWidth` con
+  `CommitColumn::{Author, Date, Hash}`).
+  El asa es solo una línea (1px, 2px en `primary` al arrastrar): antes tenía
+  fondo al pasar el ratón y tapaba la primera letra de los títulos `DATE` y
+  `HASH`, que empiezan justo en la línea divisoria. Mientras dura el
+  arrastre, `resizer::drag_tracker` entrega a la lista los movimientos del ratón
+  de toda la ventana y el filete del asa se pinta en `primary`. Lo cubre el
+  test `dragging_a_column_divider_moves_it_towards_the_cursor` (ratón abajo,
+  mover y soltar de verdad, comprobando que la línea queda bajo el cursor).
 - **Cabeceras de columna**: qué columnas caben depende del ancho de la lista;
   la cabecera se arma en el prepaint del mismo frame con su ancho real (antes
   usaba el del frame anterior y, al arrastrar el divisor, AUTHOR/DATE se
@@ -760,3 +801,6 @@ repositorios git reales y un `RecordingUiHost`).
   desaparece del todo).
 - Los tooltips de las filas pueden quedar a la vista sobre un diálogo o un menú
   abierto con el cursor encima de la fila (los `title` nativos no).
+
+
+Commit context-menu icons: `Checkout` uses `GitCommitVertical` (vertical line with a dot); `Create Branch` uses `GitBranchPlus`, matching the toolbar icon. The toolbar New Branch icon button has been removed; the action remains available from the commit menu and keyboard shortcut.

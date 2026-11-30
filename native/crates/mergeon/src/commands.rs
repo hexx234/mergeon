@@ -34,8 +34,6 @@ pub enum Command {
     PushDialog,
     /// "Stash" de la barra.
     Stash,
-    /// "Open Terminal" de la barra.
-    OpenTerminal,
     /// "Show in Folder" de la barra.
     ShowInFolder,
     /// Claro ↔ oscuro (Settings → Appearance).
@@ -340,13 +338,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         ShortcutAction::OpenInEditor,
     ),
     spec(
-        "open-terminal",
-        "Open terminal",
-        REPOSITORY,
-        Lucide::SquareTerminal,
-        Command::OpenTerminal,
-    ),
-    spec(
         "show-in-folder",
         "Show in folder",
         REPOSITORY,
@@ -606,7 +597,6 @@ impl CommandSpec {
                 | A::NextDocumentTab
                 | A::PreviousDocumentTab,
             )
-            | Command::OpenTerminal
             | Command::ShowInFolder
             | Command::Scope(PaletteScope::Files) => needs_repository(),
             Command::Shortcut(A::NextRepositoryTab | A::PreviousRepositoryTab) => {
@@ -696,7 +686,6 @@ pub fn run(command: Command, model: &Entity<AppModel>, cx: &mut App) {
                 model.handle_stash_paths(paths, cx);
             }
         }
-        Command::OpenTerminal => model.handle_open_terminal(cx).detach(),
         Command::ShowInFolder => model.handle_open_explorer(cx).detach(),
         Command::ToggleTheme => model.toggle_theme(cx).detach(),
         Command::GoHome => model.show_home_tab(cx),
@@ -796,7 +785,7 @@ mod tests {
         assert!(!find("fetch").available(none));
         assert!(!find("fetch").available(busy));
         assert!(find("fetch").available(idle));
-        assert!(find("open-terminal").available(busy));
+        assert!(find("show-in-folder").available(busy));
         assert!(!find("switch-branch").available(none));
         assert!(find("open-repository").available(none));
         assert!(find("go-to-repository").available(none));

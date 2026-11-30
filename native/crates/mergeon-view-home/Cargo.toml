@@ -11,11 +11,9 @@ serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
 regex.workspace = true
-pulldown-cmark.workspace = true
 gpui-kit.workspace = true
 mergeon-ui.workspace = true
 # Resaltado de los bloques de código del README (`highlight`).
-mergeon-view-diff.workspace = true
 mergeon-app.workspace = true
 mergeon-model.workspace = true
 mergeon-backend.workspace = true

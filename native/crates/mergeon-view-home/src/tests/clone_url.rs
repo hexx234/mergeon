@@ -87,6 +87,10 @@ async fn the_launcher_offers_cloning_from_a_url(cx: &mut TestAppContext) {
         ));
     });
     assert_eq!(app.dialog_titles(cx), ["Clone from URL"]);
+    // El diálogo genérico trae la rama y las opciones del diseño.
+    for id in ["clone-url-submodules", "clone-url-full-history"] {
+        assert!(app.exists(cx, id), "falta el control {id}");
+    }
     // Pedirlo otra vez no apila otro.
     open(&app, cx);
     assert_eq!(app.dialog_titles(cx), ["Clone from URL"]);

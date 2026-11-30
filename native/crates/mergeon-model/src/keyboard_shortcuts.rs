@@ -14,7 +14,7 @@
 //!
 //! Las tablas [`APP_SHORTCUTS`] y [`WORKSPACE_SHORTCUTS`] son las que el
 //! original registraba en `App.vue` y `RepositoryWorkspace.vue`, y
-//! [`SHORTCUT_SECTIONS`] la chuleta de `ShortcutsDialog.vue`.
+//! La chuleta de atajos vive en Settings → Shortcuts (`mergeon-view-home`).
 
 use std::collections::BTreeMap;
 
@@ -1074,90 +1074,6 @@ pub const VIEWER_SHORTCUTS: &[ShortcutBinding<ViewerAction>] = &[
     ShortcutBinding::new("alt+up", ViewerAction::PreviousChange).in_editable(),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShortcutItem {
-    pub label: &'static str,
-    pub combo: &'static str,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShortcutSection {
-    pub title: &'static str,
-    pub items: &'static [ShortcutItem],
-}
-
-const fn item(label: &'static str, combo: &'static str) -> ShortcutItem {
-    ShortcutItem { label, combo }
-}
-
-/// La chuleta de atajos (`ShortcutsDialog.vue`). El combo se pinta con [`combo_label`].
-pub const SHORTCUT_SECTIONS: &[ShortcutSection] = &[
-    ShortcutSection {
-        title: "Repository",
-        items: &[
-            item("Open repository", "mod+o"),
-            item("Clone from GitHub", "mod+shift+c"),
-            item("Clone from URL", "mod+shift+o"),
-            item("Fetch", "mod+shift+f"),
-            item("Pull", "mod+alt+p"),
-            item("Push", "mod+shift+u"),
-            item("New branch", "mod+shift+n"),
-            item("Reflog", "mod+shift+r"),
-            item("Open in editor", "mod+shift+e"),
-        ],
-    },
-    ShortcutSection {
-        title: "Navigation",
-        items: &[
-            item("Command palette", "mod+shift+p"),
-            item("Switch workspace", "mod+alt+w"),
-            item("Commits view", "alt+1"),
-            item("Changes view", "alt+2"),
-            item("Search commits", "mod+f"),
-            item("Previous / next commit", "↑ / ↓"),
-            item("Operation log", "mod+shift+l"),
-            item("Next repository tab", "ctrl+tab"),
-            item("Previous repository tab", "ctrl+shift+tab"),
-            item("Repository tab N (9 = last)", "mod+1…9"),
-            item("Next document", "alt+right"),
-            item("Previous document", "alt+left"),
-            item("Close document", "mod+w"),
-            item("Close repository", "mod+shift+w"),
-            item("Reopen closed repository", "mod+shift+t"),
-            item("Reload application", "mod+r"),
-            item("Minimize window", "mod+m"),
-            item("Exit Mergeon", "mod+q"),
-        ],
-    },
-    ShortcutSection {
-        title: "Editing",
-        items: &[
-            item("Undo last Git operation", "mod+z"),
-            item("Redo Git operation", "mod+shift+z"),
-            item("Redo Git operation (alternative)", "mod+y"),
-            item("Commit staged changes", "mod+enter"),
-            item("Preferences", "mod+,"),
-            item("This cheatsheet", "mod+/"),
-        ],
-    },
-    ShortcutSection {
-        title: "Local Changes",
-        items: &[
-            item("Stage / unstage file", "space"),
-            item("Discard file", "d"),
-            item("Previous / next file", "↑ / ↓"),
-        ],
-    },
-    ShortcutSection {
-        title: "Diff and file viewer",
-        items: &[
-            item("Find in the diff or file", "mod+f"),
-            item("Next change", "f7"),
-            item("Previous change", "shift+f7"),
-        ],
-    },
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1329,48 +1245,6 @@ mod tests {
             APP_SHORTCUTS.len() + WORKSPACE_SHORTCUTS.len()
         );
         assert_eq!(APP_SHORTCUTS.len(), 40);
-
-        // Todo lo que anuncia la chuleta existe, salvo lo que atiende cada vista
-        // por su cuenta (flechas del historial y confirmar el commit).
-        let local_to_a_view = [
-            "↑ / ↓",
-            "mod+enter",
-            "mod+1…9",
-            "space",
-            "d",
-            "f7",
-            "shift+f7",
-        ];
-        for section in SHORTCUT_SECTIONS {
-            for item in section.items {
-                assert!(
-                    combos.contains(item.combo) || local_to_a_view.contains(&item.combo),
-                    "{} ({}) is not registered",
-                    item.label,
-                    item.combo
-                );
-            }
-        }
-        assert_eq!(
-            SHORTCUT_SECTIONS
-                .iter()
-                .map(|section| section.title)
-                .collect::<Vec<_>>(),
-            [
-                "Repository",
-                "Navigation",
-                "Editing",
-                "Local Changes",
-                "Diff and file viewer"
-            ]
-        );
-        assert_eq!(
-            SHORTCUT_SECTIONS
-                .iter()
-                .map(|section| section.items.len())
-                .sum::<usize>(),
-            39
-        );
     }
 
     #[test]

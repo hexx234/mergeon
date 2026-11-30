@@ -25,7 +25,7 @@ pub use progress::{
 };
 pub use runner::{
     CappedOutput, Git, GitError, GitErrorKind, GitOutput, GitResult, LOCAL_TIMEOUT,
-    NETWORK_TIMEOUT, READ_TIMEOUT,
+    NETWORK_TIMEOUT, READ_TIMEOUT, set_git_program,
 };
 pub use status::{
     ConflictState, FileStatus, OperationState, OperationType, RenamedFile, StatusSummary,

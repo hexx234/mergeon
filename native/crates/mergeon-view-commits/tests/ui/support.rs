@@ -511,7 +511,9 @@ pub fn commit_menu_index(label: &str) -> usize {
         parents: "parent".to_string(),
         ..Default::default()
     };
-    let mut index = 1;
+    // El menú ya no lleva la cabecera con el hash y el asunto: la primera
+    // entrada es la primera acción.
+    let mut index = 0;
     for (group_index, group) in mergeon_view_commits::commit_menu(&commit, "main", true)
         .into_iter()
         .enumerate()

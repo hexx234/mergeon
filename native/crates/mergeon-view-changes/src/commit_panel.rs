@@ -117,6 +117,10 @@ pub struct CommitPanel {
     on_commit: Option<Handler>,
     fixup_targets: Rc<Vec<FixupCandidate>>,
     on_fixup: Option<FixupHandler>,
+    /// "AI fill": pide al modelo el asunto y la descripción.
+    on_ai_fill: Option<Handler>,
+    /// La petición al modelo está en curso.
+    ai_filling: bool,
 }
 
 impl CommitPanel {
@@ -144,6 +148,8 @@ impl CommitPanel {
             on_commit: None,
             fixup_targets: Rc::default(),
             on_fixup: None,
+            on_ai_fill: None,
+            ai_filling: false,
         }
     }
 
@@ -275,6 +281,19 @@ impl CommitPanel {
         handler: impl Fn(&FixupCandidate, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_fixup = Some(Rc::new(handler));
+        self
+    }
+
+    /// "AI fill": el botón que pide al modelo el asunto y la descripción de
+    /// lo preparado.
+    pub fn on_ai_fill(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_ai_fill = Some(Rc::new(handler));
+        self
+    }
+
+    /// La petición al modelo está en curso: el botón gira y no se puede repetir.
+    pub fn ai_filling(mut self, filling: bool) -> Self {
+        self.ai_filling = filling;
         self
     }
 
@@ -621,8 +640,24 @@ impl RenderOnce for CommitPanel {
             }
             None => fixup_button.into_any_element(),
         };
-        // La fila de acciones: "Fixup" a la izquierda y el commit ocupando
-        // el resto, a cualquier ancho.
+        // "AI fill": redacta asunto y descripción con el modelo configurado.
+        let ai_fill = self.on_ai_fill.clone();
+        let ai_button = mergeon_ui::button("commit-ai-fill")
+            .outline()
+            .icon(Lucide::Sparkles)
+            .label("AI fill")
+            .loading(self.ai_filling)
+            .disabled(ai_fill.is_none() || inert || self.ai_filling)
+            .tooltip("Draft the summary and description with the AI model from Settings")
+            .map(|button| match ai_fill {
+                Some(handler) => button
+                    .on_click(move |_, window, cx| handler(window, cx))
+                    .into_any_element(),
+                None => button.into_any_element(),
+            });
+
+        // La fila de acciones: "Fixup", "AI fill" y el commit ocupando el
+        // resto, a cualquier ancho.
         let actions = div()
             .flex()
             .w_full()
@@ -634,6 +669,13 @@ impl RenderOnce for CommitPanel {
                     .test_support()
                     .flex_shrink_0()
                     .child(fixup_control),
+            )
+            .child(
+                div()
+                    .id("commit-ai-action")
+                    .test_support()
+                    .flex_shrink_0()
+                    .child(ai_button),
             )
             .child(commit_button);
 

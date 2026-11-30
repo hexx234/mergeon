@@ -13,7 +13,7 @@ use mergeon_app::backend::editor::editor_definition;
 use mergeon_app::backend::{
     DetectedEditor, ExternalEditorSettings, IdentityValues, SetIdentityOptions,
 };
-use mergeon_app::{ActionDialogMode, AppModel, RemoteAction};
+use mergeon_app::{ActionDialogMode, AppModel, RemoteAction, Theme, ThemeAccent};
 use mergeon_ui::dialog::{self, AppDialog, DialogId, DialogWidth};
 use mergeon_ui::{
     ActivePaletteExt as _, InputEvent, InputState, MergeonStyled as _, RadioOption, SelectOption,
@@ -493,52 +493,119 @@ impl PreferencesPanel {
         title: &'static str,
         cx: &App,
     ) -> ObservedElement<Stateful<Div>> {
-        div()
-            .id(id)
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap(rems(0.5))
-            .child(
-                // `.prefs__title`
-                div()
-                    .text_size(rems(0.8125))
-                    .line_height(gpui_kit::relative(1.5))
-                    .tw_font_medium()
-                    .text_color(cx.palette().foreground)
-                    .child(title),
-            )
+        section_block(id, title, cx)
     }
 
     /// `.prefs__hint`
-    fn hint(text: &'static str, cx: &App) -> Div {
-        div()
-            .text_size(rems(0.75))
-            .line_height(gpui_kit::relative(1.5))
-            .text_color(cx.palette().muted_foreground)
-            .child(text)
+    fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+        hint(text, cx)
     }
 
     /// `.prefs__field`: rótulo de 70px y el control en el resto.
     fn field(label: &'static str, control: impl IntoElement, cx: &App) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .gap(rems(0.5))
-            .child(
-                div()
-                    .w(px(70.))
-                    .flex_shrink_0()
-                    .text_size(rems(0.8125))
-                    .line_height(gpui_kit::relative(1.5))
-                    .text_color(cx.palette().foreground)
-                    .child(label),
-            )
-            .child(div().flex_1().min_w_0().child(control))
+        field(label, control, cx)
     }
 }
 
+// Los bloques de ajustes los comparten Preferences (Appearance / Git) y AI.
+
+/// `.prefs__section`: título de un bloque de Settings.
+pub(crate) fn section_block(
+    id: &'static str,
+    title: &'static str,
+    cx: &App,
+) -> ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap(rems(0.5))
+        .child(
+            // `.prefs__title`
+            div()
+                .text_size(rems(0.8125))
+                .line_height(gpui_kit::relative(1.5))
+                .tw_font_medium()
+                .text_color(cx.palette().foreground)
+                .child(title),
+        )
+}
+
+/// `.prefs__hint`
+pub(crate) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_size(rems(0.75))
+        .line_height(gpui_kit::relative(1.5))
+        .text_color(cx.palette().muted_foreground)
+        .child(text.into())
+}
+
+/// `.prefs__field`: rótulo de 70px y el control en el resto.
+pub(crate) fn field(label: &'static str, control: impl IntoElement, cx: &App) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(rems(0.5))
+        .child(
+            div()
+                .w(px(70.))
+                .flex_shrink_0()
+                .text_size(rems(0.8125))
+                .line_height(gpui_kit::relative(1.5))
+                .text_color(cx.palette().foreground)
+                .child(label),
+        )
+        .child(div().flex_1().min_w_0().child(control))
+}
+
 impl PreferencesPanel {
+    /// Las paletas de acento: un círculo por paleta con el color de marca en la
+    /// mitad izquierda y el de apoyo en la derecha; la activa va remarcada.
+    fn render_accent_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let current = self.model.read(cx).accent_theme();
+        let palette = *cx.palette();
+        div()
+            .id("prefs-accent")
+            .test_support()
+            .flex()
+            .items_center()
+            .gap(rems(0.6))
+            .children(ThemeAccent::ALL.map(|accent| {
+                let (primary, secondary) = mergeon_ui::theme::accent_colors(accent);
+                let selected = accent == current;
+                div()
+                    .id(SharedString::from(format!(
+                        "prefs-accent-{}",
+                        accent.as_str()
+                    )))
+                    .test_support()
+                    .aria_label(SharedString::from(accent.label()))
+                    .size(px(24.))
+                    .flex()
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .border_2()
+                    .border_color(if selected {
+                        palette.foreground
+                    } else {
+                        palette.border
+                    })
+                    .tooltip(mergeon_ui::tooltip(accent.label()))
+                    // Cada mitad redondea solo su lado exterior: así el círculo
+                    // queda perfecto sin recortar (el recorte de GPUI es
+                    // rectangular y dejaba ver las esquinas de los dos cuadros).
+                    .child(div().flex_1().h_full().bg(primary).rounded_l_full())
+                    .child(div().flex_1().h_full().bg(secondary).rounded_r_full())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.model
+                            .update(cx, |model, cx| model.save_accent_theme(accent, cx))
+                            .detach();
+                    }))
+            }))
+    }
+
     /// "External editor": con qué se abre "Open in editor".
     fn render_editor_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let choice = self.editor_choice.clone();
@@ -644,7 +711,7 @@ impl Render for PreferencesPanel {
         let pull_dialog_mode = model.action_dialog_mode(RemoteAction::Pull);
         let push_dialog_mode = model.action_dialog_mode(RemoteAction::Push);
         let desktop_notifications = model.desktop_notifications_enabled();
-        let theme = if model.is_dark() { "dark" } else { "light" };
+        let theme = model.theme_preference().as_str();
 
         let section = self.section;
         let local = self.identity_scope.as_ref() == "local";
@@ -828,18 +895,31 @@ impl Render for PreferencesPanel {
             })
             .when(section != PreferencesSection::Git, |this| {
                 this.child(
-                    Self::section_block("prefs-theme-section", "Theme", cx).child(
-                        mergeon_ui::radio_group("prefs-theme")
-                            .option(RadioOption::new("dark", "Dark"))
-                            .option(RadioOption::new("light", "Light"))
-                            .selected(theme)
-                            .on_change(cx.listener(|this, value: &SharedString, _, cx| {
-                                let dark = value.as_ref() == "dark";
-                                this.model
-                                    .update(cx, |model, cx| model.set_dark(dark, cx))
-                                    .detach();
-                            })),
-                    ),
+                    Self::section_block("prefs-theme-section", "Theme", cx)
+                        .child(
+                            mergeon_ui::radio_group("prefs-theme")
+                                .row(true)
+                                .option(RadioOption::new("dark", "Dark"))
+                                .option(RadioOption::new("light", "Light"))
+                                .option(RadioOption::new("system", "Follow system"))
+                                .selected(theme)
+                                .on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                                    let theme = Theme::parse(value);
+                                    this.model
+                                        .update(cx, |model, cx| model.choose_theme(theme, cx))
+                                        .detach();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .pt(rems(0.6))
+                                .text_size(rems(0.75))
+                                .line_height(gpui_kit::relative(1.5))
+                                .tw_font_medium()
+                                .text_color(cx.palette().muted_foreground)
+                                .child("Accent colour"),
+                        )
+                        .child(self.render_accent_picker(cx)),
                 )
             })
     }

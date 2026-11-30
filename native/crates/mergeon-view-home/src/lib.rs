@@ -19,9 +19,11 @@
 //! });
 //! ```
 
+mod ai_settings;
 mod avatar;
 mod clone_url;
 mod credentials;
+mod general;
 mod github_account;
 mod github_accounts;
 mod github_picker;
@@ -31,19 +33,19 @@ mod launcher;
 mod parts;
 mod path_field;
 mod preferences;
-mod readme;
 mod settings;
 mod shortcuts;
 
-pub mod markdown;
 pub mod util;
 
 #[cfg(test)]
 mod tests;
 
+pub use ai_settings::AiSettingsPanel;
 pub use avatar::{AvatarCache, AvatarFetcher, set_avatar_fetcher};
 pub use clone_url::{CloneFromUrlDialog, open_clone_from_url_dialog};
 pub use credentials::{CredentialsDialog, open_credentials_dialog};
+pub use general::GeneralPanel;
 pub use github_account::{GitHubAccountDialog, open_github_account_dialog};
 pub use github_accounts::{
     AccountAction, GitHubAccountsEvent, GitHubAccountsManager, open_github_accounts_dialog,
@@ -52,13 +54,10 @@ pub use github_picker::{
     GitHubRepositoryPicker, filter_repositories, open_github_repository_picker,
 };
 pub use help::{
-    RELEASES_PAGE, SHORTCUT_SECTIONS, ShortcutSection, about_panel, open_about_dialog,
-    open_shortcuts_dialog, shortcuts_panel, update_action_disabled, update_action_label,
+    RELEASES_PAGE, about_panel, open_about_dialog, update_action_disabled, update_action_label,
     update_settings, update_status_text,
 };
-pub use home::{
-    HomeView, RepositoryEntry, RepositoryGroup, recent_entries, repository_groups, stat_rows,
-};
+pub use home::{HomeSection, HomeView, RepositoryEntry, RepositorySort, recent_entries};
 pub use launcher::open_repository_launcher;
 pub use path_field::{RepositoryPathField, open_repository_path_dialog};
 pub use preferences::{

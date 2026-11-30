@@ -1,0 +1,19 @@
+[package]
+name = "mergeon-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+gpui-kit.workspace = true
+mergeon-ui.workspace = true
+mergeon-store.workspace = true
+# PTY real: ConPTY en Windows, openpty en Unix.
+portable-pty = "0.9"
+# Máquina de estados del terminal (CSI/OSC/SGR), la misma que usa Alacritty.
+vte = "0.15"
+# Ancho de los caracteres CJK para que la rejilla cuadre.
+unicode-width = "0.2"

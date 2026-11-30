@@ -16,15 +16,16 @@ use gpui_kit::{
     AnyElement, AnyView, ClickEvent, Context, Entity, FocusHandle, FontWeight, MouseButton,
     ScrollHandle, SharedString, Subscription, Window, div, px,
 };
-use mergeon_app::AppModel;
+use mergeon_app::{AppModel, GitImplementation, TerminalShell};
 use mergeon_model::workspace_tabs::{
-    CHANGES_TAB, FileTab, FileTabDescriptor, HOME_TAB, RepositoryWorkspace, TabSource,
-    file_tab_suffixes, path_breadcrumbs,
+    CHANGES_TAB, FileTab, FileTabDescriptor, HOME_TAB, RepositoryWorkspace, TERMINAL_TAB,
+    TabSource, file_tab_suffixes, path_breadcrumbs,
 };
 use mergeon_ui::menu::{MenuItem, MenuTriggerExt as _};
 use mergeon_ui::style::text;
 use mergeon_ui::{ActivePaletteExt, IconTone, Lucide, Radius};
 
+use mergeon_terminal::TerminalView;
 use mergeon_view_changes::{ChangesMode, ChangesView};
 use mergeon_view_commits::{CommitsView, CommitsViewEvent, HistoricalFileTabView};
 use mergeon_view_sidebar::{Sidebar, SidebarResizer};
@@ -120,6 +121,14 @@ pub struct RepositoryWorkspaceView {
     sidebar: Entity<Sidebar>,
     commits: Entity<CommitsView>,
     changes: Entity<ChangesView>,
+    /// Terminal del repositorio; se abre la primera vez que se entra.
+    terminal: Option<Entity<TerminalView>>,
+    /// Hay que darle el foco al terminal en este frame.
+    terminal_focus_pending: bool,
+    /// Intérprete elegido en Settings → General (se copia al observar el modelo).
+    terminal_shell: TerminalShell,
+    /// Ejecutable Git personalizado (solo se usa para añadir su carpeta al PATH).
+    terminal_git_path: Option<String>,
     /// Paneles de las pestañas de archivo ya visitadas: siguen montados al
     /// ocultarse (las "ranuras" del original), por id de pestaña.
     file_panels: HashMap<String, AnyView>,
@@ -154,7 +163,21 @@ impl RepositoryWorkspaceView {
             // lo suyo.
             cx.observe(&model, |this: &mut Self, model, cx| {
                 let state = workspace_state(model.read(cx), &this.repo_id);
-                if state != this.shown {
+                let shell = model.read(cx).terminal_shell();
+                let read = model.read(cx);
+                let git_path = (read.git_implementation() == GitImplementation::Custom)
+                    .then(|| read.git_path().trim().to_string())
+                    .filter(|path| !path.is_empty());
+                if state != this.shown
+                    || shell != this.terminal_shell
+                    || git_path != this.terminal_git_path
+                {
+                    if shell != this.terminal_shell || git_path != this.terminal_git_path {
+                        this.terminal_shell = shell;
+                        this.terminal_git_path = git_path;
+                        // El terminal nuevo hereda el intérprete y el PATH de Git elegidos.
+                        this.terminal = None;
+                    }
                     this.shown = state;
                     cx.notify();
                 }
@@ -190,6 +213,11 @@ impl RepositoryWorkspaceView {
             })
             .ok();
         });
+        let terminal_shell = model.read(cx).terminal_shell();
+        let read = model.read(cx);
+        let terminal_git_path = (read.git_implementation() == GitImplementation::Custom)
+            .then(|| read.git_path().trim().to_string())
+            .filter(|path| !path.is_empty());
         Self {
             shown: workspace_state(model.read(cx), &repo_id),
             model,
@@ -197,6 +225,10 @@ impl RepositoryWorkspaceView {
             sidebar,
             commits,
             changes,
+            terminal: None,
+            terminal_focus_pending: false,
+            terminal_shell,
+            terminal_git_path,
             file_panels: HashMap::new(),
             file_changes: HashMap::new(),
             file_history: HashMap::new(),
@@ -375,6 +407,18 @@ impl RepositoryWorkspaceView {
             .border_color(palette.sidebar_border)
             .child(self.view_row(
                 ViewRow {
+                    id: "workspace-view-commits",
+                    tab: HOME_TAB,
+                    label: "All Commits",
+                    icon: Lucide::GitCommitHorizontal,
+                    active: active_tab == HOME_TAB,
+                    count: 0,
+                },
+                path,
+                cx,
+            ))
+            .child(self.view_row(
+                ViewRow {
                     id: "workspace-view-changes",
                     tab: CHANGES_TAB,
                     label: "Local Changes",
@@ -387,11 +431,11 @@ impl RepositoryWorkspaceView {
             ))
             .child(self.view_row(
                 ViewRow {
-                    id: "workspace-view-commits",
-                    tab: HOME_TAB,
-                    label: "All Commits",
-                    icon: Lucide::GitCommitHorizontal,
-                    active: active_tab == HOME_TAB,
+                    id: "workspace-view-terminal",
+                    tab: TERMINAL_TAB,
+                    label: "Terminal",
+                    icon: Lucide::SquareTerminal,
+                    active: active_tab == TERMINAL_TAB,
                     count: 0,
                 },
                 path,
@@ -941,6 +985,18 @@ impl Render for RepositoryWorkspaceView {
         let changes_active = active_tab == CHANGES_TAB;
         self.changes
             .update(cx, |view, cx| view.set_active(changes_active, cx));
+        if active_tab == TERMINAL_TAB {
+            if self.terminal.is_none() {
+                let cwd = Some(std::path::PathBuf::from(&path));
+                let shell = self.terminal_shell;
+                let git_path = self.terminal_git_path.clone();
+                self.terminal =
+                    Some(cx.new(|cx| TerminalView::new_with_git_path(cwd, shell, git_path, cx)));
+            }
+            if tab_changed {
+                self.terminal_focus_pending = true;
+            }
+        }
         if workspace.tabs.is_empty() {
             self.scrolled_file_tab = None;
         }
@@ -972,6 +1028,26 @@ impl Render for RepositoryWorkspaceView {
                 .min_w_0()
                 .overflow_hidden()
                 .child(self.commits.clone())
+                .into_any_element()
+        } else if active_tab == TERMINAL_TAB {
+            if std::mem::take(&mut self.terminal_focus_pending)
+                && let Some(terminal) = self.terminal.clone()
+            {
+                terminal.update(cx, |view, cx| view.focus(window, cx));
+            }
+            let body = match self.terminal.clone() {
+                Some(terminal) => terminal.into_any_element(),
+                None => div().into_any_element(),
+            };
+            div()
+                .id("workspace-terminal-panel")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .overflow_hidden()
+                .child(body)
                 .into_any_element()
         } else if active_tab == CHANGES_TAB {
             div()

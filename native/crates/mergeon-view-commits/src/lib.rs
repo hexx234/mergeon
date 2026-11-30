@@ -55,9 +55,9 @@ pub use github_link::{
 };
 pub use historical_file_tab::{HistoricalFileTabView, file_menu_labels};
 pub use history_list::{
-    CommitHistoryList, CommitHistoryListEvent, GRAPH_COLUMN_MIN_WIDTH, GRAPH_LABEL_INSET,
-    ROW_HEIGHT, RowFlags, WORKING_CHANGES_ROW_ID, WorkingChanges, ref_badge_title, refs_tooltip,
-    row_key,
+    CommitColumn, CommitHistoryList, CommitHistoryListEvent, DIVIDER_ROOM, GRAPH_COLUMN_MIN_WIDTH,
+    GRAPH_LABEL_INSET, ROW_HEIGHT, RowFlags, WORKING_CHANGES_ROW_ID, WorkingChanges,
+    ref_badge_title, refs_tooltip, row_key,
 };
 pub use inspector::{BODY_MAX_FRACTION, CommitInspector, CommitTotals, MIN_FILES_HEIGHT};
 pub use interactive_rebase::{

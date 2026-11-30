@@ -363,12 +363,13 @@ impl CommitsView {
 
         let rows = self.multi.indices().clone();
         let commits = self.commits.clone();
+        let date_format = self.model.read(cx).commit_date_format();
         let view: WeakEntity<Self> = entity;
         let list = uniform_list("multi-commit-list", rows.len(), move |range, _, cx| {
             rows[range.start..range.end.min(rows.len())]
                 .iter()
                 .filter_map(|index| commits.get(*index))
-                .map(|commit| multi_row(commit, &view, cx))
+                .map(|commit| multi_row(commit, date_format, &view, cx))
                 .collect()
         })
         .track_scroll(&self.multi_scroll)
@@ -402,7 +403,12 @@ impl CommitsView {
 
 /// Una fila de la lista compacta: hash corto, asunto, autor y fecha. Un
 /// clic vuelve a la selección simple en ese commit.
-fn multi_row(commit: &CommitRow, view: &WeakEntity<CommitsView>, cx: &App) -> AnyElement {
+fn multi_row(
+    commit: &CommitRow,
+    date_format: mergeon_app::CommitDateFormat,
+    view: &WeakEntity<CommitsView>,
+    cx: &App,
+) -> AnyElement {
     let palette = cx.palette();
     let select = commit.clone();
     let view = view.clone();
@@ -460,10 +466,14 @@ fn multi_row(commit: &CommitRow, view: &WeakEntity<CommitsView>, cx: &App) -> An
         .child(
             div()
                 .flex_shrink_0()
-                .w(px(80.))
+                .w(px(if date_format == mergeon_app::CommitDateFormat::Iso {
+                    130.
+                } else {
+                    80.
+                }))
                 .truncate()
                 .text_color(palette.text_3)
-                .child(crate::history_list::compact_date(commit)),
+                .child(crate::history_list::compact_date(commit, date_format)),
         )
         .into_any_element()
 }

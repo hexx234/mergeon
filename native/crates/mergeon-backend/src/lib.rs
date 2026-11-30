@@ -67,9 +67,9 @@ pub use cipher::{
 };
 pub use events::{BackendEvent, EventCallback};
 pub use git::{
-    AddToIgnoreCode, AddToIgnoreResult, CloneCode, CloneResult, GitApi, HandlerOperation,
-    InitRepositoryCode, InitRepositoryResult, SetupTrackingCode, SetupTrackingResult,
-    SuccessResult, WatchStatusResult,
+    AddToIgnoreCode, AddToIgnoreResult, CloneCode, CloneOptions, CloneResult, GitApi,
+    HandlerOperation, InitRepositoryCode, InitRepositoryResult, SetupTrackingCode,
+    SetupTrackingResult, SuccessResult, WatchStatusResult,
 };
 pub use mutation::{
     FailureCode, HandlerFailure, Mutation, MutationBody, NETWORK_MUTATIONS, StructuredResult,
@@ -122,6 +122,6 @@ pub use mergeon_runtime::{
     WatchMode, WatchReason,
 };
 pub use mergeon_store::{
-    ExternalEditorSettings, PlainTextCipher, SecretCipher, Store, StoreError, StoreOptions,
-    default_user_data_dir,
+    AiApiType, AiSettings, ExternalEditorSettings, PlainTextCipher, SecretCipher, Store,
+    StoreError, StoreOptions, default_user_data_dir,
 };

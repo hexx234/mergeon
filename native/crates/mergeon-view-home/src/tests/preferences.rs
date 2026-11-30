@@ -1,5 +1,6 @@
 //! `PreferencesDialog.test.js`.
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext};
 use mergeon_app::backend::ExternalEditorSettings;
 use mergeon_app::model_types::notify::NotifyType;
@@ -186,6 +187,38 @@ async fn without_a_repository_the_identity_cannot_be_edited(cx: &mut TestAppCont
     app.click(cx, "prefs-save-identity");
     assert!(app.host.messages(NotifyType::Warning).is_empty());
     assert!(app.host.messages(NotifyType::Success).is_empty());
+}
+
+/// El tema se elige en una sola fila (Dark · Light · Follow system) y debajo
+/// están los círculos de la paleta de acento, uno por tema.
+#[gpui_kit::test]
+async fn the_theme_options_share_a_row_and_the_accent_picker_lists_every_palette(
+    cx: &mut TestAppContext,
+) {
+    let app = TestApp::new(cx);
+    app.start(cx);
+    let _panel = app.show(cx, |window, cx| {
+        PreferencesPanel::new(PreferencesSection::Appearance, window, cx)
+    });
+
+    let (dark, light, system) = app.in_window(cx, |window, _| {
+        (
+            window.find("radio-dark").bounds(),
+            window.find("radio-light").bounds(),
+            window.find("radio-system").bounds(),
+        )
+    });
+    // Una sola fila: misma altura y en orden de izquierda a derecha.
+    assert_eq!(dark.top(), light.top(), "dark y light en la misma fila");
+    assert_eq!(light.top(), system.top(), "system en la misma fila");
+    assert!(dark.right() <= light.left(), "dark antes que light");
+    assert!(light.right() <= system.left(), "light antes que system");
+
+    for accent in mergeon_store::ThemeAccent::ALL {
+        let id = format!("prefs-accent-{}", accent.as_str());
+        let id = gpui_kit::ElementId::Name(id.into());
+        assert!(app.exists(cx, id.clone()), "falta {id:?}");
+    }
 }
 
 #[gpui_kit::test]

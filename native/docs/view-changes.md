@@ -11,6 +11,16 @@ diálogo de blame que abre `ChangesView.vue`. Usa los visores de
 > `503`–`507`, `513`) se capturan con `shots.sh` y coinciden en claro y
 > oscuro salvo lo listado en [Diferencias](#diferencias-deliberadas-con-el-original).
 
+## AI fill (`commit-ai-fill`)
+
+Entre *Fixup* y *Commit* hay un botón **AI fill**: pide a `AppModel::ai_draft_commit_message`
+el asunto y la descripción de lo preparado (`git diff --cached`, recortado) con
+el prompt y el modelo de `Settings → AI` (`mergeon_app::ai::draft_commit_message`),
+y los escribe en los campos del mensaje (asunto = primera línea, cuerpo = el
+resto). Mientras espera, el botón gira (`ai_filling`); si el proveedor falla, el
+error sale como aviso. El panel es controlado: recibe `.on_ai_fill(handler)` y
+`.ai_filling(bool)` como el resto de sus acciones.
+
 ```toml
 mergeon-view-changes.workspace = true
 ```

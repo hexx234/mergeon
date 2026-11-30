@@ -16,7 +16,7 @@ use mergeon_model::commit_view_utils::{
 };
 use mergeon_ui::menu::MenuItem;
 use mergeon_view_commits::{
-    CommitHistoryList, CommitHistoryListEvent, GRAPH_LABEL_INSET, ROW_HEIGHT,
+    CommitColumn, CommitHistoryList, CommitHistoryListEvent, GRAPH_LABEL_INSET, ROW_HEIGHT,
     WORKING_CHANGES_ROW_ID, WorkingChanges, ref_badge_title, refs_tooltip,
 };
 
@@ -78,6 +78,172 @@ fn row(hash: &str) -> SharedString {
     SharedString::from(format!("commit:{hash}"))
 }
 
+/// Arrastra con el botón izquierdo desde `from` hasta `from + delta`, dejando
+/// pintar un frame entre los eventos (el rastreador del arrastre se registra al
+/// pintar).
+fn drag(
+    app: &TestApp,
+    cx: &mut TestAppContext,
+    from: gpui_kit::Point<gpui_kit::Pixels>,
+    delta: gpui_kit::Point<gpui_kit::Pixels>,
+) {
+    use gpui_kit::{
+        InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    };
+    let to = from + delta;
+    app.in_window(cx, |window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    app.in_window(cx, |window, cx| {
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    app.in_window(cx, |window, cx| {
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: to,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+}
+
+/// Cada divisor cambia solo la columna de su izquierda. AUTHOR/DATE/HASH
+/// conservan su ancho y se desplazan con el cursor; al abrir su primer borde
+/// se fija el ancho actual de MESSAGE para poder mover el bloque derecho.
+#[gpui_kit::test]
+async fn dragging_column_divider_changes_only_the_left_column(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx);
+    let list = mount_list(&app, cx);
+    show(&list, vec![commit("aaaa1111", "first", Vec::new())], cx);
+
+    let author_before = list.read_with(cx, |list, _| list.column_width(CommitColumn::Author));
+    let date_before = list.read_with(cx, |list, _| list.column_width(CommitColumn::Date));
+    let hash_before = list.read_with(cx, |list, _| list.column_width(CommitColumn::Hash));
+    let message_before = list.read_with(cx, |list, _| list.column_width(CommitColumn::Message));
+    assert!(message_before > 120.);
+
+    // MESSAGE|AUTHOR hacia la derecha: solo MESSAGE crece. Los anchos de
+    // AUTHOR/DATE/HASH no cambian; el bloque entero se desplaza.
+    let divider = app.bounds(cx, "column-handle-message").center();
+    let author_x_before = app.bounds(cx, "column-handle-author").center().x;
+    drag(&app, cx, divider, gpui_kit::point(px(30.), px(0.)));
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Message)),
+        message_before + 30.
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Author)),
+        author_before
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Date)),
+        date_before
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Hash)),
+        hash_before
+    );
+    assert!(
+        (f32::from(app.bounds(cx, "column-handle-author").center().x)
+            - (f32::from(author_x_before) + 30.))
+            .abs()
+            < 2.,
+        "AUTHOR y las columnas siguientes deben desplazarse 30px"
+    );
+
+    // Hacia la izquierda solo MESSAGE se comprime; el bloque derecho se mueve
+    // a la izquierda con sus anchos intactos.
+    let divider = app.bounds(cx, "column-handle-message").center();
+    let author_x_before = app.bounds(cx, "column-handle-author").center().x;
+    drag(&app, cx, divider, gpui_kit::point(px(-20.), px(0.)));
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Message)),
+        message_before + 10.
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Author)),
+        author_before
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Date)),
+        date_before
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Hash)),
+        hash_before
+    );
+    assert!(
+        (f32::from(app.bounds(cx, "column-handle-author").center().x)
+            - (f32::from(author_x_before) - 20.))
+            .abs()
+            < 2.
+    );
+
+    // AUTHOR|DATE: solo crece AUTHOR; DATE y HASH mantienen su ancho y se
+    // trasladan a la derecha.
+    let date_x_before = app.bounds(cx, "column-handle-date").center().x;
+    let divider = app.bounds(cx, "column-handle-author").center();
+    drag(&app, cx, divider, gpui_kit::point(px(16.), px(0.)));
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Author)),
+        author_before + 16.
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Date)),
+        date_before
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Hash)),
+        hash_before
+    );
+    assert!(
+        (f32::from(app.bounds(cx, "column-handle-date").center().x)
+            - (f32::from(date_x_before) + 16.))
+            .abs()
+            < 2.
+    );
+
+    // DATE|HASH: solo crece DATE; HASH conserva su ancho y se desplaza.
+    let hash_x_before = app.bounds(cx, "column:hash").origin.x;
+    let divider = app.bounds(cx, "column-handle-date").center();
+    drag(&app, cx, divider, gpui_kit::point(px(12.), px(0.)));
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Date)),
+        date_before + 12.
+    );
+    assert_eq!(
+        list.read_with(cx, |list, _| list.column_width(CommitColumn::Hash)),
+        hash_before
+    );
+    assert!(
+        (f32::from(app.bounds(cx, "column:hash").origin.x) - (f32::from(hash_x_before) + 12.))
+            .abs()
+            < 2.
+    );
+}
+
 #[gpui_kit::test]
 async fn renders_commits_and_emits_selection_plus_context_menu_events(cx: &mut TestAppContext) {
     let app = TestApp::new(cx);
@@ -95,6 +261,8 @@ async fn renders_commits_and_emits_selection_plus_context_menu_events(cx: &mut T
                 CommitHistoryListEvent::ToggleCommit(_) => "toggle",
                 CommitHistoryListEvent::ExtendSelection(_) => "extend",
                 CommitHistoryListEvent::CheckoutRef { .. } => "checkout-ref",
+                CommitHistoryListEvent::DateFormat(_) => "date-format",
+                CommitHistoryListEvent::ColumnWidth { .. } => "column-width",
             });
         })
         .detach();

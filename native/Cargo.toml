@@ -19,13 +19,14 @@ members = [
     "crates/mergeon-view-toolbar",
     "crates/mergeon-view-home",
     "crates/mergeon-view-sidebar",
+    "crates/mergeon-terminal",
     "crates/mergeon",
     # Empaquetado: comprueba los latest*.yml con el parser del actualizador.
     "packaging/manifest-check",
 ]
 
 [workspace.package]
-version = "0.16.0"
+version = "0.16.23"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -38,7 +39,6 @@ log = "0.4"
 tempfile = "3"
 regex = "1"
 # Markdown del README del inicio (CommonMark + GFM), sin el renderizador HTML.
-pulldown-cmark = { version = "0.13", default-features = false }
 mergeon-gitcmd = { path = "crates/mergeon-gitcmd" }
 mergeon-git-ops = { path = "crates/mergeon-git-ops" }
 mergeon-git-query = { path = "crates/mergeon-git-query" }
@@ -53,10 +53,43 @@ mergeon-view-commits = { path = "crates/mergeon-view-commits" }
 mergeon-view-toolbar = { path = "crates/mergeon-view-toolbar" }
 mergeon-view-home = { path = "crates/mergeon-view-home" }
 mergeon-view-sidebar = { path = "crates/mergeon-view-sidebar" }
+mergeon-terminal = { path = "crates/mergeon-terminal" }
 mergeon-updater = { path = "crates/mergeon-updater" }
 mergeon-backend = { path = "crates/mergeon-backend" }
 mergeon-app = { path = "crates/mergeon-app" }
-gpui-kit = { version = "0.7.0", features = ["tree-sitter-languages"] }
+# Gramáticas de tree-sitter: solo las que se usan. `tree-sitter-languages`
+# activa las 35 (~38 MB de tablas); estas son las que quedan tras quitar
+# kotlin, c-sharp, scala, swift, ruby, elixir, php y zig (ver size.md).
+gpui-kit = { version = "0.7.0", features = [
+    "tree-sitter-astro",
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cmake",
+    "tree-sitter-cpp",
+    "tree-sitter-css",
+    "tree-sitter-diff",
+    "tree-sitter-ejs",
+    "tree-sitter-erb",
+    "tree-sitter-go",
+    "tree-sitter-graphql",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-jsdoc",
+    "tree-sitter-lua",
+    "tree-sitter-make",
+    "tree-sitter-markdown",
+    "tree-sitter-markdown-inline",
+    "tree-sitter-proto",
+    "tree-sitter-python",
+    "tree-sitter-rust",
+    "tree-sitter-sql",
+    "tree-sitter-svelte",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+] }
 
 # Las dependencias se compilan optimizadas también en dev: el render de GPUI en
 # opt-level 0 es demasiado lento para evaluar la app; el código propio queda
@@ -72,9 +105,19 @@ opt-level = 2
 # velocidad del binario (antes `codegen-units = 1` serializaba cada crate).
 [profile.release]
 opt-level = 3
-lto = "thin"
+# Tamaño del binario (ver size.md): con `lto = "thin"` el .exe salía en 101 MB
+# y con `"fat"` + una sola unidad de código baja a ~71 MB (se dejan de duplicar
+# las instancias genéricas). `panic = "abort"` quita además las tablas de
+# desenrollado (.pdata) y `strip` deja fuera los símbolos (van al .pdb).
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 strip = true
 
 # GPUI con un cambio propio (ver vendor/gpui-pre/MERGEON.md).
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
+# En host Windows los shaders HLSL se precompilan con fxc.exe (upstream). Al
+# cross-compilar desde Linux no hay fxc.exe: esta copia los compila en runtime
+# con D3DCompile desde los .hlsl embebidos.
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

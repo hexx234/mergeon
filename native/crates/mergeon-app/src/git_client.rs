@@ -20,7 +20,7 @@ use futures::future::pending;
 use gpui_kit::{Context, Task};
 use mergeon_backend::{
     AddToIgnoreResult, AddWorktreeOptions, ApplyPatchOptions, Backend, BlameResult,
-    BranchComparison, BranchesOverview, CleanupBranchesOptions, CloneResult, Commit,
+    BranchComparison, BranchesOverview, CleanupBranchesOptions, CloneOptions, CloneResult, Commit,
     CommitLogOptions, CommitOptions, CommitSearchOptions, CompareLimits, CompareMode, ComparedFile,
     ComparisonFiles, ComparisonRevisions, ConflictResolution, ConflictVersions, DiffOptions,
     DiffPayload, FetchOptions, FileAtCommit, FileChange, FileHistoryOptions, FileHistoryPage,
@@ -573,10 +573,35 @@ impl AppModel {
         auth_token: Option<String>,
         cx: &mut Context<Self>,
     ) -> Task<CloneResult> {
+        self.clone_repository_with_options(
+            remote_url,
+            target_path,
+            auth_token,
+            CloneOptions::default(),
+            cx,
+        )
+    }
+
+    /// Clonar con las opciones elegidas en el diálogo "Clone": rama, `--bare`,
+    /// submódulos y si se baja toda la historia.
+    pub fn clone_repository_with_options(
+        &mut self,
+        remote_url: &str,
+        target_path: &str,
+        auth_token: Option<String>,
+        options: CloneOptions,
+        cx: &mut Context<Self>,
+    ) -> Task<CloneResult> {
+        let option_summary = serde_json::json!({
+            "branch": options.branch,
+            "bare": options.bare,
+            "initSubmodules": options.init_submodules,
+            "fullHistory": options.full_history,
+        });
         let spec = OperationSpec::new(
             "clone",
             target_path,
-            json!([remote_url, target_path, { "authToken": auth_token }]),
+            json!([remote_url, target_path, { "authToken": auth_token }, option_summary]),
         )
         .loading()
         .error(ErrorRule::SuccessOnly)
@@ -591,14 +616,19 @@ impl AppModel {
         let target = target_path.to_string();
         let remote_url = remote_url.to_string();
         let target_path = target_path.to_string();
+        let options = options.clone();
         let clone = move |this: &mut AppModel, cx: &mut Context<AppModel>| {
+            let options = options.clone();
             let remote_url = remote_url.clone();
             let target_path = target_path.clone();
             let auth_token = auth_token.clone();
             this.invoke_structured_operation(spec.clone(), cx, move |backend| {
-                backend
-                    .git()
-                    .clone(&remote_url, &target_path, auth_token.as_deref())
+                backend.git().clone_with_options(
+                    &remote_url,
+                    &target_path,
+                    auth_token.as_deref(),
+                    &options,
+                )
             })
         };
         self.with_http_credentials("clone", &target, &target, clone, cx)

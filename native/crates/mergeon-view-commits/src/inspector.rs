@@ -20,6 +20,7 @@ use mergeon_view_diff::code_font_family;
 use crate::changes_tab::CommitChangesTab;
 use crate::commits_view::CommitCommand;
 use crate::summary_header::CommitSummaryHeader;
+use mergeon_app::CommitDateFormat;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type HashHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -59,6 +60,8 @@ impl CommitTotals {
 #[derive(IntoElement)]
 pub struct CommitInspector {
     commit: CommitRow,
+    /// Formato de la fecha de la cabecera (`commitView.dateFormat`).
+    date_format: CommitDateFormat,
     changes: Entity<CommitChangesTab>,
     expanded: bool,
     checkout_disabled: bool,
@@ -71,9 +74,16 @@ pub struct CommitInspector {
 }
 
 impl CommitInspector {
+    /// La fecha de la cabecera usa el formato de la columna DATE del historial.
+    pub fn date_format(mut self, format: CommitDateFormat) -> Self {
+        self.date_format = format;
+        self
+    }
+
     pub fn new(commit: &CommitRow, changes: &Entity<CommitChangesTab>) -> Self {
         Self {
             commit: commit.clone(),
+            date_format: CommitDateFormat::default(),
             changes: changes.clone(),
             expanded: false,
             checkout_disabled: false,
@@ -220,6 +230,7 @@ impl RenderOnce for CommitInspector {
         .inset_0();
 
         let header = CommitSummaryHeader::new(&self.commit)
+            .date_format(self.date_format)
             .expanded(self.expanded)
             .body_max_height(body_max_height)
             .checkout_disabled(self.checkout_disabled)

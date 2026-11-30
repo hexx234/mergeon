@@ -24,9 +24,13 @@ pub fn default_app_data_dir() -> Option<PathBuf> {
     app_data_dir_from(&|name| std::env::var_os(name))
 }
 
-/// `app.getPath('userData')` de Electron para `productName` "Mergeon".
+/// Directorio de datos de la app: el directorio de trabajo del proceso.
+///
+/// La configuración (`settings.json`), los registros y el resto del estado
+/// viven junto a la carpeta desde la que se lanza Mergeon, no en la carpeta
+/// de configuración del usuario.
 pub fn default_user_data_dir() -> Option<PathBuf> {
-    default_app_data_dir().map(|app_data| app_data.join(APP_NAME))
+    std::env::current_dir().ok()
 }
 
 fn env_path(env: &dyn Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
@@ -161,10 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn user_data_dir_is_the_app_folder_inside_app_data() {
-        if let (Some(app_data), Some(user_data)) = (default_app_data_dir(), default_user_data_dir())
-        {
-            assert_eq!(user_data, app_data.join("Mergeon"));
-        }
+    fn user_data_dir_is_the_current_working_directory() {
+        assert_eq!(default_user_data_dir(), std::env::current_dir().ok());
     }
 }

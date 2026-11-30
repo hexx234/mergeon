@@ -10,7 +10,8 @@ mod palette;
 
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, Global, Hsla, WindowAppearance};
+use gpui_kit::{App, Global, Hsla, Rgba, WindowAppearance, rgba};
+use mergeon_store::ThemeAccent;
 
 pub use palette::Palette;
 
@@ -43,6 +44,85 @@ impl ThemePreference {
             Self::System => "system",
         }
     }
+
+    /// La preferencia guardada en `settings.theme`.
+    pub fn from_store(theme: mergeon_store::Theme) -> Self {
+        match theme {
+            mergeon_store::Theme::Light => Self::Light,
+            mergeon_store::Theme::Dark => Self::Dark,
+            mergeon_store::Theme::System => Self::System,
+        }
+    }
+}
+
+struct ActiveAccent(ThemeAccent);
+
+impl Global for ActiveAccent {}
+
+/// El color de marca y el de apoyo de cada paleta de acento.
+///
+/// Los pares salen de los temas de referencia: el color de marca del proyecto
+/// (su acento principal) y un segundo color de su paleta para los degradados.
+pub fn accent_colors(accent: ThemeAccent) -> (Rgba, Rgba) {
+    match accent {
+        // El naranja señal y el azul de enlace de la app.
+        ThemeAccent::Signal => (rgba(0xf55900ff), rgba(0x2563ebff)),
+        ThemeAccent::GitHub => (rgba(0x2da44eff), rgba(0x58a6ffff)),
+        ThemeAccent::Dracula => (rgba(0xbd93f9ff), rgba(0xff79c6ff)),
+        ThemeAccent::Nord => (rgba(0x88c0d0ff), rgba(0xb48eadff)),
+        ThemeAccent::Solarized => (rgba(0xb58900ff), rgba(0x268bd2ff)),
+        ThemeAccent::OneDark => (rgba(0x61afefff), rgba(0xc678ddff)),
+        ThemeAccent::Gruvbox => (rgba(0xfe8019ff), rgba(0x8ec07cff)),
+        ThemeAccent::TokyoNight => (rgba(0x7aa2f7ff), rgba(0xbb9af7ff)),
+    }
+}
+
+/// Mezcla `a` y `b` (0 = solo `a`, 1 = solo `b`).
+fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0., 1.);
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+fn luminance(color: Rgba) -> f32 {
+    0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+}
+
+/// La paleta base con la familia `primary` (y los degradados suaves, el anillo
+/// de foco y `info`) teñida con la paleta de acento.
+fn with_accent(mut palette: Palette, accent: ThemeAccent, dark: bool) -> Palette {
+    if accent == ThemeAccent::Signal {
+        // El tema de la app ya es Señal.
+        return palette;
+    }
+    let (primary, secondary) = accent_colors(accent);
+    let white = rgba(0xffffffff);
+    let black = rgba(0x000000ff);
+    let shift = |color: Rgba, amount: f32| mix(color, if dark { white } else { black }, amount);
+    let background = palette.bg_base;
+
+    palette.primary = primary;
+    palette.primary_hover = shift(primary, 0.10);
+    palette.primary_active = shift(primary, 0.18);
+    // Degradado del primario al secundario sobre el fondo, como los fondos
+    // suaves del tema.
+    palette.primary_soft = mix(mix(primary, secondary, 0.35), background, 0.86);
+    palette.primary_soft_border = mix(primary, background, if dark { 0.55 } else { 0.45 });
+    palette.primary_soft_foreground = mix(primary, secondary, 0.45);
+    palette.primary_text = mix(primary, secondary, 0.5);
+    palette.primary_foreground = if luminance(primary) > 0.62 {
+        black
+    } else {
+        white
+    };
+    palette.ring = primary;
+    palette.focus = secondary;
+    palette.info = secondary;
+    palette
 }
 
 struct ActivePalette(Palette);
@@ -80,8 +160,18 @@ pub(crate) fn init(cx: &mut App) {
     apply(ThemePreference::Light, cx);
 }
 
-/// Aplica la preferencia de tema a toda la app.
+/// Aplica la preferencia de tema con la paleta de acento activa (o Señal).
 pub fn apply(preference: ThemePreference, cx: &mut App) {
+    let accent = cx
+        .try_global::<ActiveAccent>()
+        .map(|accent| accent.0)
+        .unwrap_or_default();
+    apply_theme(preference, accent, cx);
+}
+
+/// Aplica la preferencia de tema y la paleta de acento a toda la app.
+pub fn apply_theme(preference: ThemePreference, accent: ThemeAccent, cx: &mut App) {
+    cx.set_global(ActiveAccent(accent));
     let mode = match preference {
         ThemePreference::Light => ThemeMode::Light,
         ThemePreference::Dark => ThemeMode::Dark,
@@ -96,11 +186,13 @@ pub fn apply(preference: ThemePreference, cx: &mut App) {
             }
         }
     };
-    cx.set_global(ActivePalette(if mode.is_dark() {
+    let dark = mode.is_dark();
+    let base = if dark {
         palette::DARK()
     } else {
         palette::LIGHT()
-    }));
+    };
+    cx.set_global(ActivePalette(with_accent(base, accent, dark)));
     Theme::change(mode, None, cx);
     // Las barras de `::-webkit-scrollbar` del original se ven siempre que hay
     // desborde, no solo al pasar el cursor o al hacer scroll.

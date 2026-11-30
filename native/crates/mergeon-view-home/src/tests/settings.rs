@@ -6,10 +6,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use gpui_kit::{Entity, TestAppContext};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    Entity, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, NavigationDirection,
+    TestAppContext,
+};
 use mergeon_app::backend::{UpdaterBridge, UpdaterEventSink};
 use mergeon_app::testing::TestBackend;
-use mergeon_app::{AppEvent, DialogRequest, WindowRequest};
+use mergeon_app::{AppEvent, WindowRequest};
 use mergeon_updater::{ErrorPhase, UpdateStatus, UpdaterState};
 use serde_json::{Value, json};
 
@@ -86,21 +90,75 @@ async fn opens_on_the_requested_section_and_navigates(cx: &mut TestAppContext) {
     assert!(app.exists(cx, "prefs-auto-fetch-section"));
     assert!(!app.exists(cx, "prefs-theme-section"));
 
-    app.click(cx, "accounts");
-    view.read_with(cx, |view, _| {
-        assert_eq!(view.section(), SettingsSection::Accounts)
-    });
-    assert!(app.exists(cx, "github-accounts-add-first"));
-    assert!(!app.exists(cx, "preferences"));
-
     app.click(cx, "help");
     view.read_with(cx, |view, _| {
         assert_eq!(view.section(), SettingsSection::Help)
     });
     assert!(app.exists(cx, "about-version"));
     assert!(app.exists(cx, "update-action"));
-    assert!(app.exists(cx, "Open repository"));
     assert!(app.exists(cx, "settings-minimize"));
+}
+
+#[gpui_kit::test]
+async fn ai_section_shows_the_provider_form(cx: &mut TestAppContext) {
+    let (app, _updater, view) = settings("git", cx);
+
+    app.click(cx, "ai");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.section(), SettingsSection::Ai)
+    });
+    assert!(app.exists(cx, "ai-provider-section"));
+    assert!(app.exists(cx, "ai-api-type"));
+    assert!(app.exists(cx, "ai-model-refresh"));
+    // El resto de secciones no se ve.
+    assert!(!app.exists(cx, "prefs-identity"));
+
+    // Y se vuelve: el panel sigue montado.
+    app.click(cx, "git");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.section(), SettingsSection::Git)
+    });
+    assert!(app.exists(cx, "prefs-identity"));
+    assert!(!app.exists(cx, "ai-provider-section"));
+}
+
+/// Los botones laterales del ratón (4 y 5) vuelven, como el "Back" del
+/// navegador: la vista pide cerrarse.
+#[gpui_kit::test]
+async fn the_mouse_side_buttons_close_settings(cx: &mut TestAppContext) {
+    let (app, _updater, view) = settings("appearance", cx);
+    let closes = Rc::new(RefCell::new(0));
+    cx.update(|cx| {
+        let closes = closes.clone();
+        cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
+            if *event == SettingsEvent::Close {
+                *closes.borrow_mut() += 1;
+            }
+        })
+        .detach();
+    });
+
+    let center = app.in_window(cx, |window, _| window.find("settings").bounds().center());
+    let press = |app: &TestApp, cx: &mut TestAppContext, direction: NavigationDirection| {
+        app.in_window(cx, |window, cx| {
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Navigate(direction),
+                    position: center,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+    };
+
+    press(&app, cx, NavigationDirection::Back);
+    assert_eq!(*closes.borrow(), 1, "el botón 4 vuelve");
+    press(&app, cx, NavigationDirection::Forward);
+    assert_eq!(*closes.borrow(), 2, "el botón 5 también vuelve");
 }
 
 #[gpui_kit::test]
@@ -115,7 +173,7 @@ async fn follows_the_section_the_app_asks_for(cx: &mut TestAppContext) {
         .update(cx, |model, cx| model.open_settings("accounts", cx));
     app.settle(cx);
     view.read_with(cx, |view, _| {
-        assert_eq!(view.section(), SettingsSection::Accounts)
+        assert_eq!(view.section(), SettingsSection::Help)
     });
 
     // Navegar a mano no cambia lo que pidió la app, así que no se pisa.
@@ -167,18 +225,6 @@ async fn back_asks_the_shell_to_leave_settings(cx: &mut TestAppContext) {
     assert!(
         app.model
             .read_with(cx, |model, _| model.settings_tab_open())
-    );
-}
-
-#[gpui_kit::test]
-async fn accounts_asks_for_the_account_dialog_as_settings(cx: &mut TestAppContext) {
-    let (app, _updater, _view) = settings("accounts", cx);
-
-    app.click(cx, "github-accounts-add-first");
-
-    assert!(
-        app.events()
-            .contains(&AppEvent::ShowDialog(DialogRequest::GitHubAccount))
     );
 }
 
@@ -411,16 +457,10 @@ async fn shortcuts_section_records_detects_conflicts_resets_and_syncs_help(
         Some("mod+shift+down")
     );
 
-    // Switch to Help and verify the cheatsheet reflects the customized Fetch shortcut.
+    // Help / About ya no repite la chuleta: la lista vive solo aquí.
     app.click(cx, "help");
-    let expected_fetch = mergeon_app::model_types::keyboard_shortcuts::combo_label(
-        "mod+shift+down",
-        cfg!(target_os = "macos"),
-    );
-    assert_eq!(
-        app.label(cx, "Fetch").as_deref(),
-        Some(format!("Fetch: {expected_fetch}").as_str())
-    );
+    assert!(app.exists(cx, "about-version"));
+    assert!(!app.exists(cx, "shortcuts-columns"));
 
     // Back to Shortcuts: create a conflict by binding Pull to Fetch's custom combo.
     app.click(cx, "shortcuts");

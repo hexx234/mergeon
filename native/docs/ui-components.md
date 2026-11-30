@@ -78,7 +78,7 @@ cualquier ventana abierta con `gpui_kit::open_window`.
 | `input/Input.vue` | `input(&state)` → `TextField` | `Input` de gpui-kit, superficie y foco propios |
 | `textarea/Textarea.vue` | `textarea(&state)` → `TextField` | `Textarea` de gpui-kit |
 | `checkbox/Checkbox.vue` | `checkbox(id)` → `Checkbox` | propio sobre `gpui_kit::base::Checkbox` |
-| `radio-group/RadioGroup.vue` | `radio_group(id)` → `RadioGroup` | propio sobre `gpui_kit::base::Radio` |
+| `radio-group/RadioGroup.vue` | `radio_group(id)` → `RadioGroup` (`.row(true)` para poner las opciones en una fila) | propio sobre `gpui_kit::base::Radio` |
 | `select/Select.vue` | `select(id)` → `Select` | disparador propio + `PopupMenu` de gpui-kit |
 | `tabs/Tabs.vue` | `tabs(id)` → `Tabs` | propio sobre `gpui_kit::base::{Tabs, Button}` |
 | `badge/Badge.vue` + `lib/ui/statusBadge.js` | `badge(label)`, `status_badge(status)` → `Badge` | propio |

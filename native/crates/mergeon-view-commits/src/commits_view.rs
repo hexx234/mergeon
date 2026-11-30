@@ -23,7 +23,7 @@ use gpui_kit::{
     Focusable, KeyDownEvent, MouseButton, Pixels, Point, Subscription, Task,
     UniformListScrollHandle, WeakEntity, Window, canvas, div, px, relative,
 };
-use mergeon_app::{AppEvent, AppModel};
+use mergeon_app::{AppEvent, AppModel, CommitDateFormat};
 use mergeon_backend::FileChange;
 use mergeon_model::commit_view_utils::{CommitRow, graph_lane_count};
 use mergeon_model::workspace_tabs::{FileTabDescriptor, HOME_TAB, WorkspaceSection};
@@ -285,6 +285,9 @@ pub struct CommitsView {
     /// para mostrar el spinner; un refresco mantiene las filas en pantalla.
     loading_initial_history: bool,
     selected_commit: Option<CommitRow>,
+    /// Formato de fecha del historial (`commitView.dateFormat`), copiado en
+    /// `model_changed`: `render` no lee el modelo.
+    date_format: CommitDateFormat,
     /// Un salto explícito (sidebar o búsqueda) debe volver a centrar la fila
     /// seleccionada aunque ya fuese la activa.
     scroll_selected_on_sync: bool,
@@ -310,6 +313,9 @@ pub struct CommitsView {
     summary_expanded: bool,
 
     history_width: f64,
+    /// El panel de detalles del commit está a la vista
+    /// (`commitView.showInspector`, lo cambia el botón de la barra).
+    inspector_visible: bool,
     container_width: f64,
     container_left: Pixels,
     is_resizing_history: bool,
@@ -424,6 +430,18 @@ impl CommitsView {
                         this.handle_history_checkout_request(commit.clone(), cx);
                     }
                     CommitHistoryListEvent::LoadMore => this.handle_load_more_commits(cx),
+                    CommitHistoryListEvent::ColumnWidth { column, width } => {
+                        this.model
+                            .update(cx, |model, cx| {
+                                model.save_commit_column_width(column.key(), *width, cx)
+                            })
+                            .detach();
+                    }
+                    CommitHistoryListEvent::DateFormat(format) => {
+                        this.model
+                            .update(cx, |model, cx| model.save_commit_date_format(*format, cx))
+                            .detach();
+                    }
                     CommitHistoryListEvent::OpenWorkingChanges => this.open_local_changes(cx),
                     CommitHistoryListEvent::ToggleCommit(commit) => {
                         this.handle_history_toggle(commit.clone(), cx);
@@ -465,6 +483,7 @@ impl CommitsView {
             loading_more_commits: false,
             loading_initial_history: false,
             selected_commit: None,
+            date_format: CommitDateFormat::default(),
             scroll_selected_on_sync: false,
             pending_history_reload: false,
             current_branch: String::new(),
@@ -482,6 +501,7 @@ impl CommitsView {
             diff_request: 0,
             summary_expanded: false,
             history_width: clamp_history_width(DEFAULT_HISTORY_WIDTH, 0.),
+            inspector_visible: true,
             container_width: 0.,
             container_left: Pixels::ZERO,
             is_resizing_history: false,
@@ -668,6 +688,12 @@ impl CommitsView {
         self.history_width
     }
 
+    /// Si el panel de detalles del commit está a la vista
+    /// (`commitView.showInspector`).
+    pub fn inspector_visible(&self) -> bool {
+        self.inspector_visible
+    }
+
     pub fn is_resizing_history(&self) -> bool {
         self.is_resizing_history
     }
@@ -842,6 +868,22 @@ impl CommitsView {
             }
             cx.notify();
         }
+
+        // Formato de la columna DATE (lo elige el menú de la cabecera).
+        let date_format = self.model.read(cx).commit_date_format();
+        self.date_format = date_format;
+        self.history
+            .update(cx, |history, cx| history.set_date_format(date_format, cx));
+        let visible = self.model.read(cx).commit_inspector_visible();
+        if visible != self.inspector_visible {
+            self.inspector_visible = visible;
+            cx.notify();
+        }
+        let (date_width, author_width, hash_width, message_width) =
+            self.model.read(cx).commit_column_widths();
+        self.history.update(cx, |history, cx| {
+            history.set_column_widths(date_width, author_width, hash_width, message_width, cx)
+        });
 
         // El ancho del historial es un ajuste compartido: si otra vista lo
         // cambió, esta lo adopta.
@@ -1399,6 +1441,7 @@ impl Render for CommitsView {
                 let menu_commit = commit.clone();
                 let command_commit = commit.clone();
                 CommitInspector::new(commit, &self.changes)
+                    .date_format(self.date_format)
                     .expanded(self.summary_expanded)
                     .checkout_disabled(checkout_disabled)
                     .on_toggle_details(cx.listener(|view, _, _, cx| view.toggle_summary(cx)))
@@ -1459,32 +1502,41 @@ impl Render for CommitsView {
                     ))
                     .child(
                         div()
-                            .flex_shrink_0()
                             .h_full()
-                            .w(px(self.history_width as f32))
+                            .map(|this| {
+                                if self.inspector_visible {
+                                    this.flex_shrink_0().w(px(self.history_width as f32))
+                                } else {
+                                    // Sin panel de detalles, el historial se
+                                    // queda con todo el ancho.
+                                    this.flex_1().min_w_0()
+                                }
+                            })
                             .child(self.history.clone()),
                     )
-                    .child(
-                        resizer("commit-resizer", self.is_resizing_history, cx)
-                            .test_support()
-                            .aria_label("Resize commit history")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|view, _, window, cx| {
-                                    window.prevent_default();
-                                    view.start_history_resize(cx);
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .children(multi_summary)
-                            .children(inspector),
-                    ),
+                    .when(self.inspector_visible, |this| {
+                        this.child(
+                            resizer("commit-resizer", self.is_resizing_history, cx)
+                                .test_support()
+                                .aria_label("Resize commit history")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|view, _, window, cx| {
+                                        window.prevent_default();
+                                        view.start_history_resize(cx);
+                                    }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .children(multi_summary)
+                                .children(inspector),
+                        )
+                    }),
             )
     }
 }
